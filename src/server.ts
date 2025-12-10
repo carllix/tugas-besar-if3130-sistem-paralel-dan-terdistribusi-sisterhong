@@ -1,4 +1,6 @@
+import axios from 'axios';
 import { Address } from './models/Address';
+import { RaftNode } from './models/RaftNode';
 
 function parseArgs(): {
   address: Address;
@@ -47,14 +49,28 @@ async function main() {
   console.log('');
 
   const { address, contactAddress } = parseArgs();
-
-  console.log(`Starting Raft node at ${address}`);
+  
+  const myUrl = `http://${address.ip}:${address.port}`;
+  
+  let contactUrl: string | undefined;
   if (contactAddress) {
-    console.log(`Joining cluster via ${contactAddress}`);
-  } else {
-    console.log('No contact address provided, starting as initial leader');
+      contactUrl = `http://${contactAddress.ip}:${contactAddress.port}`;
   }
-  console.log('');
+
+  const node = new RaftNode(myUrl, contactUrl);
+  console.log(`Node instance created for: ${node.address}`);
+
+  if (contactUrl) {
+      console.log(`Mencoba bergabung ke cluster via ${contactUrl}...`);
+      try {
+          await axios.post(`${contactUrl}/cluster/join`, {
+              nodeAddress: myUrl
+          });
+          console.log("Berhasil mengirim request join.");
+      } catch (error: any) {
+          console.error("Gagal menghubungi contact node:", error.message);
+      }
+  }
 }
 
 main().catch(error => {
