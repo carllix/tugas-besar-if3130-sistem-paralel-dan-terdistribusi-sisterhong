@@ -1,0 +1,402 @@
+import * as readline from 'readline';
+import * as http from 'http';
+import { Address, AddressInfo } from './lib/Address';
+
+class RpcClient {
+  private reqId = 0;
+
+  async send<T>(addr: Address, method: string, params?: unknown): Promise<T> {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Timeout')), 5000);
+
+      const data = JSON.stringify({
+        jsonrpc: '2.0',
+        method,
+        params,
+        id: ++this.reqId,
+      });
+
+      const req = http.request({
+        hostname: addr.ip,
+        port: addr.port,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      }, (res) => {
+        let body = '';
+        res.on('data', chunk => body += chunk);
+        res.on('end', () => {
+          clearTimeout(timeout);
+          try {
+            const json = JSON.parse(body);
+            if (json.error) reject(new Error(json.error.message));
+            else resolve(json.result as T);
+          } catch (e) {
+            reject(e);
+          }
+        });
+      });
+
+      req.on('error', (e) => {
+        clearTimeout(timeout);
+        reject(e);
+      });
+
+      req.write(data);
+      req.end();
+    });
+  }
+}
+
+class Client {
+  private rpc = new RpcClient();
+  private server: Address | null = null;
+  private rl: readline.Interface;
+
+  constructor() {
+    this.rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+  }
+
+  async start(initialServer?: string): Promise<void> {
+    console.log('='.repeat(50));
+    console.log('Raft KV Store Client');
+    console.log('='.repeat(50));
+    console.log('Perintah:');
+    console.log('  connect <ip:port>  - Connect ke server');
+    console.log('  ping               - Cek koneksi');
+    console.log('  get <key>          - Ambil value');
+    console.log('  set <key> <value>  - Set value');
+    console.log('  strln <key>        - Panjang string');
+    console.log('  del <key>          - Hapus key');
+    console.log('  append <key> <val> - Append value');
+    console.log('  log                - Lihat log leader');
+    console.log('  cluster            - Lihat daftar node cluster');
+    console.log('  remove <ip:port>   - Hapus node dari cluster');
+    console.log('  exit               - Keluar');
+    console.log('='.repeat(50));
+    console.log('');
+
+    if (initialServer) {
+      await this.connect(initialServer);
+    }
+
+    this.prompt();
+  }
+
+  private prompt(): void {
+    const serverStr = this.server ? this.server.toString() : 'tidak terhubung';
+    this.rl.question(`[${serverStr}]> `, async (input) => {
+      await this.handleCommand(input.trim());
+      this.prompt();
+    });
+  }
+
+  private async handleCommand(input: string): Promise<void> {
+    if (!input) return;
+
+    const parts = input.split(/\s+/);
+    const cmd = parts[0].toLowerCase();
+
+    try {
+      switch (cmd) {
+        case 'connect':
+          await this.connect(parts[1]);
+          break;
+
+        case 'ping':
+          await this.execute('ping');
+          break;
+
+        case 'get':
+          if (!parts[1]) { console.log('Usage: get <key>'); return; }
+          await this.execute(`get ${parts[1]}`);
+          break;
+
+        case 'set':
+          if (!parts[1] || !parts[2]) { console.log('Usage: set <key> <value>'); return; }
+          await this.execute(`set ${parts[1]} ${parts.slice(2).join(' ')}`);
+          break;
+
+        case 'strln':
+          if (!parts[1]) { console.log('Usage: strln <key>'); return; }
+          await this.execute(`strln ${parts[1]}`);
+          break;
+
+        case 'del':
+          if (!parts[1]) { console.log('Usage: del <key>'); return; }
+          await this.execute(`del ${parts[1]}`);
+          break;
+
+        case 'append':
+          if (!parts[1] || !parts[2]) { console.log('Usage: append <key> <value>'); return; }
+          await this.execute(`append ${parts[1]} ${parts.slice(2).join(' ')}`);
+          break;
+
+        case 'log':
+          await this.requestLog();
+          break;
+
+        case 'cluster':
+          await this.requestCluster();
+          break;
+
+        case 'remove':
+          if (!parts[1]) { console.log('Usage: remove <ip:port>'); return; }
+          await this.removeMember(parts[1]);
+          break;
+
+        case 'exit':
+        case 'quit':
+          console.log('Sampai jumpa!');
+          this.rl.close();
+          process.exit(0);
+
+        default:
+          console.log(`Perintah tidak dikenal: ${cmd}`);
+      }
+    } catch (error) {
+      console.log(`Error: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  private async connect(serverAddr: string): Promise<void> {
+    if (!serverAddr) {
+      console.log('Usage: connect <ip:port>');
+      return;
+    }
+
+    try {
+      this.server = Address.fromString(serverAddr);
+      console.log(`Terhubung ke ${this.server}`);
+      await this.execute('ping', false);
+    } catch (error) {
+      console.log(`Gagal connect: ${error instanceof Error ? error.message : error}`);
+      this.server = null;
+    }
+  }
+
+  private async execute(command: string, printResult = true): Promise<void> {
+    if (!this.server) {
+      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
+      return;
+    }
+
+    let server = this.server;
+    let attempts = 0;
+
+    while (attempts < 5) {
+      try {
+        const response = await this.rpc.send<{
+          success: boolean;
+          result?: string;
+          error?: string;
+          leaderAddress?: AddressInfo;
+        }>(server, 'execute', { command });
+
+        if (response.success) {
+          if (printResult) {
+            const cmd = command.split(/\s+/)[0].toLowerCase();
+            if (cmd === 'get' || cmd === 'del') {
+              console.log(`"${response.result || ''}"`);
+            } else {
+              console.log(response.result || 'OK');
+            }
+          }
+          return;
+        } else if (response.leaderAddress) {
+          server = Address.fromInfo(response.leaderAddress);
+          console.log(`Redirect ke leader: ${server}`);
+          this.server = server;
+          attempts++;
+        } else {
+          console.log(`Error: ${response.error || 'Unknown error'}`);
+          return;
+        }
+      } catch (error) {
+        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
+    }
+  }
+
+  private async requestLog(): Promise<void> {
+    if (!this.server) {
+      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
+      return;
+    }
+
+    let server = this.server;
+    let attempts = 0;
+
+    while (attempts < 5) {
+      try {
+        const response = await this.rpc.send<{
+          success: boolean;
+          log?: Array<{ term: number; index: number; command: { type: string; key?: string; value?: string } }>;
+          error?: string;
+          leaderAddress?: AddressInfo;
+        }>(server, 'request_log', {});
+
+        if (response.success && response.log) {
+          console.log('\n--- Log Leader ---');
+          if (response.log.length === 0) {
+            console.log('(kosong)');
+          } else {
+            for (const entry of response.log) {
+              const cmd = entry.command;
+              let cmdStr = cmd.type.toUpperCase();
+              if (cmd.key) cmdStr += ` ${cmd.key}`;
+              if (cmd.value) cmdStr += ` ${cmd.value}`;
+              console.log(`[${entry.index}] Term ${entry.term}: ${cmdStr}`);
+            }
+          }
+          console.log('------------------\n');
+          return;
+        } else if (response.leaderAddress) {
+          server = Address.fromInfo(response.leaderAddress);
+          console.log(`Redirect ke leader: ${server}`);
+          this.server = server;
+          attempts++;
+        } else {
+          console.log(`Error: ${response.error || 'Unknown error'}`);
+          return;
+        }
+      } catch (error) {
+        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
+    }
+  }
+
+  private async requestCluster(): Promise<void> {
+    if (!this.server) {
+      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
+      return;
+    }
+
+    let server = this.server;
+    let attempts = 0;
+
+    while (attempts < 5) {
+      try {
+        const response = await this.rpc.send<{
+          success: boolean;
+          clusterAddresses?: AddressInfo[];
+          leaderAddress?: AddressInfo;
+          error?: string;
+        }>(server, 'request_cluster', {});
+
+        if (response.success && response.clusterAddresses) {
+          console.log(`\n--- Cluster Info ---`);
+          console.log(`Leader: ${response.leaderAddress?.ip}:${response.leaderAddress?.port}`);
+          console.log(`Total nodes: ${response.clusterAddresses.length}`);
+          console.log('Nodes:');
+          for (const addr of response.clusterAddresses) {
+            const isLeader = response.leaderAddress &&
+              addr.ip === response.leaderAddress.ip &&
+              addr.port === response.leaderAddress.port;
+            console.log(`  - ${addr.ip}:${addr.port}${isLeader ? ' (LEADER)' : ''}`);
+          }
+          console.log('--------------------\n');
+          return;
+        } else if (response.leaderAddress) {
+          server = Address.fromInfo(response.leaderAddress);
+          console.log(`Redirect ke leader: ${server}`);
+          this.server = server;
+          attempts++;
+        } else {
+          console.log(`Error: ${response.error || 'Unknown error'}`);
+          return;
+        }
+      } catch (error) {
+        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
+    }
+  }
+
+  private async removeMember(addrStr: string): Promise<void> {
+    if (!this.server) {
+      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
+      return;
+    }
+
+    let targetAddr: Address;
+    try {
+      targetAddr = Address.fromString(addrStr);
+    } catch {
+      console.log('Format alamat tidak valid. Gunakan format ip:port');
+      return;
+    }
+
+    let server = this.server;
+    let attempts = 0;
+
+    while (attempts < 5) {
+      try {
+        const response = await this.rpc.send<{
+          success: boolean;
+          clusterAddresses?: AddressInfo[];
+          error?: string;
+          leaderAddress?: AddressInfo;
+        }>(server, 'remove_member', { address: targetAddr.toJSON() });
+
+        if (response.success) {
+          console.log(`Node ${targetAddr} berhasil dihapus dari cluster`);
+          if (response.clusterAddresses) {
+            console.log('Cluster saat ini:');
+            for (const addr of response.clusterAddresses) {
+              console.log(`  - ${addr.ip}:${addr.port}`);
+            }
+          }
+          return;
+        } else if (response.leaderAddress) {
+          server = Address.fromInfo(response.leaderAddress);
+          console.log(`Redirect ke leader: ${server}`);
+          this.server = server;
+          attempts++;
+        } else {
+          console.log(`Error: ${response.error || 'Unknown error'}`);
+          return;
+        }
+      } catch (error) {
+        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
+    }
+  }
+}
+
+function parseArgs(): { server?: string } {
+  const args = process.argv.slice(2);
+  let server: string | undefined;
+
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--server' || args[i] === '-s') {
+      server = args[++i];
+    } else if (args[i] === '--help' || args[i] === '-h') {
+      console.log(`
+Raft KV Store Client
+
+Usage: npm run start:client -- [options]
+
+Options:
+  --server, -s <addr>  Alamat server (ip:port)
+  --help, -h           Tampilkan bantuan
+`);
+      process.exit(0);
+    }
+  }
+
+  return { server };
+}
+
+async function main(): Promise<void> {
+  const { server } = parseArgs();
+  const client = new Client();
+  await client.start(server);
+}
+
+main().catch(console.error);
