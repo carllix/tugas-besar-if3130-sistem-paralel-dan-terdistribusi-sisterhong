@@ -386,9 +386,20 @@ export class RaftNode {
     } else if (cmd.type === 'remove_node' && cmd.address) {
       const addr = Address.fromInfo(cmd.address);
       this.clusterAddresses = this.clusterAddresses.filter(a => !a.equals(addr));
+
+      const addrKey = addr.toString();
+      this.nextIndex.delete(addrKey);
+      this.matchIndex.delete(addrKey);
+
       this.logger.info(`Node ${addr} dihapus dari cluster`);
+
+      if (addr.equals(this.address)) {
+        this.logger.info('Node ini telah dihapus dari cluster - berhenti berpartisipasi');
+        this.stopTimers();
+        this.nodeType = NodeType.FOLLOWER;
+        this.leaderAddress = null;
+      }
     } else if (cmd.type !== 'noop') {
-      // KV Store command
       try {
         executeCommand(this.app, cmd);
       } catch (e) {
@@ -413,6 +424,14 @@ export class RaftNode {
 
   private handleAppendEntries(req: AppendEntriesRequest): AppendEntriesResponse {
     if (req.term < this.currentTerm) {
+      return { term: this.currentTerm, success: false };
+    }
+
+    // Cek apakah leader adalah anggota cluster yang valid
+    const leaderAddr = Address.fromInfo(req.leaderId);
+    const isMember = this.clusterAddresses.some(a => a.equals(leaderAddr));
+    if (!isMember) {
+      this.logger.info(`Menolak AppendEntries dari ${req.leaderId.ip}:${req.leaderId.port} - bukan anggota cluster`);
       return { term: this.currentTerm, success: false };
     }
 
@@ -455,6 +474,14 @@ export class RaftNode {
 
   private handleRequestVote(req: RequestVoteRequest): RequestVoteResponse {
     if (req.term < this.currentTerm) {
+      return { term: this.currentTerm, voteGranted: false };
+    }
+
+    // Cek apakah candidate adalah anggota cluster yang valid
+    const candidateAddr = Address.fromInfo(req.candidateId);
+    const isMember = this.clusterAddresses.some(a => a.equals(candidateAddr));
+    if (!isMember) {
+      this.logger.info(`Menolak vote dari ${req.candidateId.ip}:${req.candidateId.port} - bukan anggota cluster`);
       return { term: this.currentTerm, voteGranted: false };
     }
 
@@ -639,15 +666,13 @@ export class RaftNode {
       command: { type: 'remove_node', address: req.address },
     };
     this.log.push(entry);
-
-    this.clusterAddresses = this.clusterAddresses.filter(a => !a.equals(removeAddr));
-
-    this.logger.info(`Node ${removeAddr} dihapus dari cluster`);
+    this.logger.info(`Menambahkan entry remove_node untuk ${removeAddr}`);
     this.sendHeartbeat();
 
+    const futureCluster = this.clusterAddresses.filter(a => !a.equals(removeAddr));
     return {
       success: true,
-      clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+      clusterAddresses: futureCluster.map(a => a.toJSON()),
     };
   }
 
