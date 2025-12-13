@@ -4,24 +4,25 @@
 
 ## Anggota Kelompok
 
-| Nama                   | NIM        |
-|------------------------|------------|
-| Muhammad Alfansya	     |  13523005  |
-| Muhammad Dicky Isra	 |  13523075  |
-| Carlo Angkisan	     |  13523091  |
+| Nama                | NIM      |
+| ------------------- | -------- |
+| Muhammad Alfansya   | 13523005 |
+| Muhammad Dicky Isra | 13523075 |
+| Carlo Angkisan      | 13523091 |
 
 ## Status Fitur
+
 <p>Note: status bisa (selesai, setengah jadi, blm selesai)</p><br/>
 
-| Fitur               | Status       |
-|---------------------|--------------|
-| Heartbeat          | blm selesai  |
-| Leader Election    | blm selesai  |
-| Log Replication    | blm selesai  |
-| Membership Change  | blm selesai  |
-| Unit Testing (bonus)| blm selesai  |
-| Transaction (bonus) | blm selesai  |
-| Log Compaciton (bonus)| blm selesai  |
+| Fitur                  | Status      |
+| ---------------------- | ----------- |
+| Heartbeat              | Selesai |
+| Leader Election        | Selesai |
+| Log Replication        | Selesai |
+| Membership Change      | Selesai |
+| Unit Testing (bonus)   | Setengah jadi |
+| Transaction (bonus)    | Selesai |
+| Log Compaciton (bonus) | blm selesai |
 
 ## Instalasi
 
@@ -34,8 +35,8 @@
 
 ```bash
 # Clone repository
-git clone <repository-url>
-cd raft-kv-store
+git clone https://github.com/labsister22/tugas-besar-if3130-sistem-paralel-dan-terdistribusi-sisterhong.git
+cd tugas-besar-if3130-sistem-paralel-dan-terdistribusi-sisterhong
 
 # Install dependencies
 npm install
@@ -83,15 +84,39 @@ npm run start:client -- --server 127.0.0.1:5001
 ### Perintah Client
 
 ```
-connect <ip:port>    Connect ke server
-ping                 Cek koneksi (returns PONG)
-get <key>            Ambil value berdasarkan key
-set <key> <value>    Set key-value pair
-strln <key>          Dapatkan panjang string value
-del <key>            Hapus key (returns deleted value)
-append <key> <value> Append ke value yang ada
-log                  Lihat log entries dari leader
-cluster              Lihat daftar node cluster dan leader
-remove <ip:port>     Hapus node dari cluster
-exit                 Keluar dari client
+connect <ip:port>        Connect ke server
+ping                     Cek koneksi (returns PONG)
+get <key>                Ambil value berdasarkan key
+set <key> <value>        Set key-value pair
+strln <key>              Dapatkan panjang string value
+del <key>                Hapus key (returns deleted value)
+append <key> <value>     Append ke value yang ada
+transaction "<cmds>"     Execute transaction (cmds separated by ;)
+log                      Lihat log entries dari leader
+cluster                  Lihat daftar node cluster dan leader
+remove <ip:port>         Hapus node dari cluster
+exit / quit              Keluar dari client
+```
+
+---
+
+## Testing
+
+### Menjalankan Test
+
+```bash
+# Jalankan semua test
+npm test
+
+# Jalankan unit test saja
+npm run test:unit
+
+# Jalankan integration test saja
+npm run test:integration
+
+# Jalankan test dengan coverage report
+npm run test:coverage
+
+# Jalankan test dalam watch mode (auto-rerun saat ada perubahan)
+npm run test:watch
 ```
