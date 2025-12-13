@@ -16,12 +16,13 @@ export enum NodeType {
 
 export interface LogEntry {
   term: number;                           // Term saat entry dibuat
-  index: number;                          // Index dalam log 
+  index: number;                          // Index dalam log
   command: {
-    type: string;                        
+    type: string;
     key?: string;
     value?: string;
     address?: AddressInfo;                // Untuk membership change
+    commands?: string[];                  // Untuk transaction 
   };
 }
 

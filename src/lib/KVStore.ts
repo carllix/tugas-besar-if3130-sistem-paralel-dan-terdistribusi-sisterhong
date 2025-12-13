@@ -34,7 +34,8 @@ export class KVStore {
 export function parseCommand(commandStr: string): {
   type: string;
   key?: string;
-  value?: string
+  value?: string;
+  commands?: string[];
 } {
   const parts = commandStr.trim().split(/\s+/);
   const type = parts[0]?.toLowerCase();
@@ -63,6 +64,18 @@ export function parseCommand(commandStr: string): {
       if (!parts[1] || !parts[2]) throw new Error('APPEND memerlukan key dan value');
       return { type: 'append', key: parts[1], value: parts.slice(2).join(' ') };
 
+    case 'transaction': {
+      const txContent = commandStr.substring(type.length).trim();
+      if (!txContent) throw new Error('TRANSACTION memerlukan list command');
+
+      const content = txContent.replace(/^["']|["']$/g, '');
+      const commands = content.split(';').map(cmd => cmd.trim()).filter(cmd => cmd.length > 0);
+
+      if (commands.length === 0) throw new Error('TRANSACTION memerlukan minimal 1 command');
+
+      return { type: 'transaction', commands };
+    }
+
     default:
       throw new Error(`Command tidak dikenal: ${type}`);
   }
@@ -70,7 +83,7 @@ export function parseCommand(commandStr: string): {
 
 export function executeCommand(
   store: KVStore,
-  command: { type: string; key?: string; value?: string }
+  command: { type: string; key?: string; value?: string; commands?: string[] }
 ): string {
   switch (command.type) {
     case 'ping':
@@ -85,7 +98,36 @@ export function executeCommand(
       return store.del(command.key!);
     case 'append':
       return store.append(command.key!, command.value!);
+    case 'transaction':
+      return executeTransaction(store, command.commands!);
     default:
       return '';
+  }
+}
+
+export function executeTransaction(store: KVStore, commandStrs: string[]): string {
+  // Simpan snapshot untuk rollback
+  const snapshot = new Map(store['data']);
+  const results: string[] = [];
+
+  try {
+    // Execute semua command dalam transaction
+    for (let i = 0; i < commandStrs.length; i++) {
+      const cmdStr = commandStrs[i];
+      const cmd = parseCommand(cmdStr);
+
+      if (cmd.type === 'transaction') {
+        throw new Error('Nested transaction tidak diperbolehkan');
+      }
+
+      const result = executeCommand(store, cmd);
+      results.push(`[${i + 1}] ${cmdStr} : ${result}`);
+    }
+
+    return `TRANSACTION OK (${commandStrs.length} commands):\n` + results.join('\n');
+  } catch (error) {
+    // Rollback jika ada error
+    store['data'] = snapshot;
+    throw new Error(`Transaction failed: ${error instanceof Error ? error.message : error}`);
   }
 }

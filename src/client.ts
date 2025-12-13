@@ -65,17 +65,18 @@ class Client {
     console.log('Raft KV Store Client');
     console.log('='.repeat(50));
     console.log('Perintah:');
-    console.log('  connect <ip:port>  - Connect ke server');
-    console.log('  ping               - Cek koneksi');
-    console.log('  get <key>          - Ambil value');
-    console.log('  set <key> <value>  - Set value');
-    console.log('  strln <key>        - Panjang string');
-    console.log('  del <key>          - Hapus key');
-    console.log('  append <key> <val> - Append value');
-    console.log('  log                - Lihat log leader');
-    console.log('  cluster            - Lihat daftar node cluster');
-    console.log('  remove <ip:port>   - Hapus node dari cluster');
-    console.log('  exit               - Keluar');
+    console.log('  connect <ip:port>     - Connect ke server');
+    console.log('  ping                  - Cek koneksi');
+    console.log('  get <key>             - Ambil value');
+    console.log('  set <key> <value>     - Set value');
+    console.log('  strln <key>           - Panjang string');
+    console.log('  del <key>             - Hapus key');
+    console.log('  append <key> <val>    - Append value');
+    console.log('  transaction "<cmds>"  - Execute transaction (cmds separated by ;)');
+    console.log('  log                   - Lihat log leader');
+    console.log('  cluster               - Lihat daftar node cluster');
+    console.log('  remove <ip:port>      - Hapus node dari cluster');
+    console.log('  exit                  - Keluar');
     console.log('='.repeat(50));
     console.log('');
 
@@ -133,6 +134,11 @@ class Client {
         case 'append':
           if (!parts[1] || !parts[2]) { console.log('Usage: append <key> <value>'); return; }
           await this.execute(`append ${parts[1]} ${parts.slice(2).join(' ')}`);
+          break;
+
+        case 'transaction':
+          if (!parts[1]) { console.log('Usage: transaction "<cmd1; cmd2; cmd3>"'); return; }
+          await this.execute(input);
           break;
 
         case 'log':
@@ -300,7 +306,6 @@ class Client {
         if (response.success) {
           console.log('\n--- Log Leader ---');
 
-          // Server selalu return formattedLog dari formatLogEntry()
           if (response.formattedLog && response.formattedLog.length > 0) {
             response.formattedLog.forEach(line => console.log(line));
           } else {

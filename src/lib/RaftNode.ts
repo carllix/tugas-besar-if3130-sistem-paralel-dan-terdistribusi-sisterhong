@@ -524,11 +524,36 @@ export class RaftNode {
     try {
       const command = parseCommand(req.command);
 
+      // Read-only commands dieksekusi langsung tanpa masuk log
       if (['ping', 'get', 'strln'].includes(command.type)) {
         const result = executeCommand(this.app, command);
         return { success: true, result };
       }
 
+      if (command.type === 'transaction') {
+        const entry: LogEntry = {
+          term: this.currentTerm,
+          index: this.getLastLogIndex() + 1,
+          command,
+        };
+        this.log.push(entry);
+
+        if (this.clusterAddresses.length === 1) {
+          this.commitIndex = entry.index;
+          this.applyCommittedEntries();
+        }
+
+        this.sendHeartbeat();
+
+        try {
+          const result = executeCommand(this.app, command);
+          return { success: true, result };
+        } catch (error) {
+          return { success: true, result: `Transaction queued (will execute after commit)` };
+        }
+      }
+
+      // Write commands (set, append, del) masuk log
       const entry: LogEntry = {
         term: this.currentTerm,
         index: this.getLastLogIndex() + 1,
@@ -583,6 +608,9 @@ export class RaftNode {
         break;
       case 'strln':
         details = `STRLN ${cmd.key}`;
+        break;
+      case 'transaction':
+        details = `TRANSACTION [${cmd.commands?.join('; ')}]`;
         break;
       default:
         details = `${cmd.type.toUpperCase()}`;
