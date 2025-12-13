@@ -552,9 +552,49 @@ export class RaftNode {
     }
   }
 
+  private formatLogEntry(entry: LogEntry): string {
+    const cmd = entry.command;
+    let details = '';
+
+    switch (cmd.type) {
+      case 'noop':
+        details = 'NOOP';
+        break;
+      case 'add_node':
+        details = `ADD_NODE ${cmd.address?.ip}:${cmd.address?.port}`;
+        break;
+      case 'remove_node':
+        details = `REMOVE_NODE ${cmd.address?.ip}:${cmd.address?.port}`;
+        break;
+      case 'set':
+        details = `SET ${cmd.key}="${cmd.value}"`;
+        break;
+      case 'append':
+        details = `APPEND ${cmd.key}="${cmd.value}"`;
+        break;
+      case 'del':
+        details = `DEL ${cmd.key}`;
+        break;
+      case 'get':
+        details = `GET ${cmd.key}`;
+        break;
+      case 'ping':
+        details = 'PING';
+        break;
+      case 'strln':
+        details = `STRLN ${cmd.key}`;
+        break;
+      default:
+        details = `${cmd.type.toUpperCase()}`;
+    }
+
+    return `[${entry.index}] Term ${entry.term}: ${details}`;
+  }
+
   private handleRequestLog(): {
     success: boolean;
     log?: LogEntry[];
+    formattedLog?: string[];
     error?: string;
     leaderAddress?: AddressInfo;
   } {
@@ -566,7 +606,8 @@ export class RaftNode {
       };
     }
 
-    return { success: true, log: this.log };
+    const formattedLog = this.log.map(entry => this.formatLogEntry(entry));
+    return { success: true, log: this.log, formattedLog };
   }
 
   private handleRequestCluster(): {

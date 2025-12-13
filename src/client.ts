@@ -50,6 +50,7 @@ class RpcClient {
 class Client {
   private rpc = new RpcClient();
   private server: Address | null = null;
+  private knownNodes: Address[] = [];
   private rl: readline.Interface;
 
   constructor() {
@@ -171,10 +172,56 @@ class Client {
       this.server = Address.fromString(serverAddr);
       console.log(`Terhubung ke ${this.server}`);
       await this.execute('ping', false);
+
+      // Ambil info cluster untuk cache node-node yang tersedia
+      await this.fetchClusterInfo();
     } catch (error) {
       console.log(`Gagal connect: ${error instanceof Error ? error.message : error}`);
       this.server = null;
     }
+  }
+
+  private async fetchClusterInfo(): Promise<void> {
+    if (!this.server) return;
+
+    try {
+      const response = await this.rpc.send<{
+        success: boolean;
+        clusterAddresses?: AddressInfo[];
+        leaderAddress?: AddressInfo;
+      }>(this.server, 'request_cluster', {});
+
+      if (response.success && response.clusterAddresses) {
+        this.knownNodes = response.clusterAddresses.map(addr => Address.fromInfo(addr));
+
+        // Update server ke leader yang sebenarnya
+        if (response.leaderAddress) {
+          const leader = Address.fromInfo(response.leaderAddress);
+          if (!leader.equals(this.server)) {
+            this.server = leader;
+            console.log(`Leader saat ini: ${this.server}`);
+          }
+        }
+      }
+    } catch (error) {
+    }
+  }
+
+  private async findAvailableNode(): Promise<Address | null> {
+    // Coba node yang ada di cache
+    for (const node of this.knownNodes) {
+      try {
+        const response = await this.rpc.send<{ success: boolean }>(node, 'execute', { command: 'ping' });
+        if (response) {
+          console.log(`Menemukan node aktif: ${node}`);
+          return node;
+        }
+      } catch {
+        // Jika node mati coba yang lain
+        continue;
+      }
+    }
+    return null;
   }
 
   private async execute(command: string, printResult = true): Promise<void> {
@@ -215,8 +262,19 @@ class Client {
           return;
         }
       } catch (error) {
-        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
-        return;
+        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
+
+        // Coba cari node lain yang aktif
+        const availableNode = await this.findAvailableNode();
+        if (availableNode) {
+          this.server = availableNode;
+          server = availableNode;
+          await this.fetchClusterInfo(); // Update cluster info
+          attempts++;
+        } else {
+          console.log('Tidak ada node aktif yang ditemukan');
+          return;
+        }
       }
     }
   }
@@ -234,24 +292,21 @@ class Client {
       try {
         const response = await this.rpc.send<{
           success: boolean;
-          log?: Array<{ term: number; index: number; command: { type: string; key?: string; value?: string } }>;
+          formattedLog?: string[];
           error?: string;
           leaderAddress?: AddressInfo;
         }>(server, 'request_log', {});
 
-        if (response.success && response.log) {
+        if (response.success) {
           console.log('\n--- Log Leader ---');
-          if (response.log.length === 0) {
-            console.log('(kosong)');
+
+          // Server selalu return formattedLog dari formatLogEntry()
+          if (response.formattedLog && response.formattedLog.length > 0) {
+            response.formattedLog.forEach(line => console.log(line));
           } else {
-            for (const entry of response.log) {
-              const cmd = entry.command;
-              let cmdStr = cmd.type.toUpperCase();
-              if (cmd.key) cmdStr += ` ${cmd.key}`;
-              if (cmd.value) cmdStr += ` ${cmd.value}`;
-              console.log(`[${entry.index}] Term ${entry.term}: ${cmdStr}`);
-            }
+            console.log('(kosong)');
           }
+
           console.log('------------------\n');
           return;
         } else if (response.leaderAddress) {
@@ -264,8 +319,19 @@ class Client {
           return;
         }
       } catch (error) {
-        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
-        return;
+        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
+
+        // Coba cari node lain yang aktif
+        const availableNode = await this.findAvailableNode();
+        if (availableNode) {
+          this.server = availableNode;
+          server = availableNode;
+          await this.fetchClusterInfo(); // Update cluster info
+          attempts++;
+        } else {
+          console.log('Tidak ada node aktif yang ditemukan');
+          return;
+        }
       }
     }
   }
@@ -311,8 +377,19 @@ class Client {
           return;
         }
       } catch (error) {
-        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
-        return;
+        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
+
+        // Coba cari node lain yang aktif
+        const availableNode = await this.findAvailableNode();
+        if (availableNode) {
+          this.server = availableNode;
+          server = availableNode;
+          await this.fetchClusterInfo(); // Update cluster info
+          attempts++;
+        } else {
+          console.log('Tidak ada node aktif yang ditemukan');
+          return;
+        }
       }
     }
   }
@@ -362,8 +439,19 @@ class Client {
           return;
         }
       } catch (error) {
-        console.log(`Request gagal: ${error instanceof Error ? error.message : error}`);
-        return;
+        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
+
+        // Coba cari node lain yang aktif
+        const availableNode = await this.findAvailableNode();
+        if (availableNode) {
+          this.server = availableNode;
+          server = availableNode;
+          await this.fetchClusterInfo(); // Update cluster info
+          attempts++;
+        } else {
+          console.log('Tidak ada node aktif yang ditemukan');
+          return;
+        }
       }
     }
   }
