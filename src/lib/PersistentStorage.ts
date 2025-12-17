@@ -9,16 +9,19 @@ import { AddressInfo } from './Address';
  * File Structure:
  * - snapshots/{ip}_{port}_snapshot_{index}.json - Snapshot files
  * - logs/{ip}_{port}_log.json - Log entries file
+ * - logs/{ip}_{port}_state.json - Term/VotedFor metadata
  */
 export class PersistentStorage {
   private nodeId: string;
   private snapshotDir: string;
   private logDir: string;
+  private stateFile: string;
 
   constructor(address: AddressInfo) {
     this.nodeId = `${address.ip}_${address.port}`;
     this.snapshotDir = CONFIG.SNAPSHOT_DIR;
     this.logDir = CONFIG.LOG_DIR;
+    this.stateFile = path.join(this.logDir, `${this.nodeId}_state.json`);
 
     // Ensure directories exist
     this.ensureDirectories();
@@ -256,6 +259,36 @@ export class PersistentStorage {
     return fs.existsSync(filepath);
   }
 
+  // ===== State Operations =====
+
+  saveRaftState(state: { currentTerm: number; votedFor: AddressInfo | null }): void {
+    const data = {
+      currentTerm: state.currentTerm,
+      votedFor: state.votedFor,
+      timestamp: Date.now(),
+    };
+
+    fs.writeFileSync(this.stateFile, JSON.stringify(data, null, 2), 'utf-8');
+  }
+
+  loadRaftState(): { currentTerm: number; votedFor: AddressInfo | null } | null {
+    if (!fs.existsSync(this.stateFile)) {
+      return null;
+    }
+
+    try {
+      const content = fs.readFileSync(this.stateFile, 'utf-8');
+      const parsed = JSON.parse(content);
+      return {
+        currentTerm: typeof parsed.currentTerm === 'number' ? parsed.currentTerm : 0,
+        votedFor: parsed.votedFor ?? null,
+      };
+    } catch (error) {
+      console.error(`Failed to load raft state from ${this.stateFile}:`, error);
+      return null;
+    }
+  }
+
   /**
    * Clean all persisted data for this node (for testing)
    */
@@ -273,5 +306,13 @@ export class PersistentStorage {
 
     // Clean log
     this.deleteLog();
+
+    if (fs.existsSync(this.stateFile)) {
+      try {
+        fs.unlinkSync(this.stateFile);
+      } catch (error) {
+        console.error(`Failed to delete state file ${this.stateFile}:`, error);
+      }
+    }
   }
 }

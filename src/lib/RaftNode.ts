@@ -54,6 +54,17 @@ export class RaftNode {
     timeout: NodeJS.Timeout;
   }> = new Map();
 
+  private persistState(): void {
+    this.storage.saveRaftState({
+      currentTerm: this.currentTerm,
+      votedFor: this.votedFor,
+    });
+  }
+
+  private persistLog(): void {
+    this.storage.saveLog(this.log);
+  }
+
 
   constructor(address: Address, private contactAddress?: Address) {
     this.address = address;
@@ -162,6 +173,7 @@ export class RaftNode {
         }
         if (response.log) {
           this.log = response.log;
+          this.persistLog();
           this.applyCommittedEntries();
         }
         this.leaderAddress = this.contactAddress;
@@ -184,9 +196,15 @@ export class RaftNode {
     this.nodeType = NodeType.FOLLOWER;
     this.logger.setNodeType(NodeType.FOLLOWER);
 
+    let stateChanged = false;
     if (term > this.currentTerm) {
       this.currentTerm = term;
       this.votedFor = null;
+       stateChanged = true;
+    }
+
+    if (stateChanged) {
+      this.persistState();
     }
 
     this.votesReceived = 0;
@@ -209,6 +227,7 @@ export class RaftNode {
     this.currentTerm++;
     this.votedFor = this.address.toJSON();
     this.votesReceived = 1;
+    this.persistState();
 
     this.logger.info(`Memulai election untuk term ${this.currentTerm}`);
 
@@ -236,6 +255,7 @@ export class RaftNode {
       index: this.getLastLogIndex() + 1,
       command: { type: 'noop' },
     });
+    this.persistLog();
 
     this.logger.info(`Menjadi LEADER untuk term ${this.currentTerm}`);
 
@@ -634,16 +654,23 @@ export class RaftNode {
       }
     }
 
+    let logChanged = false;
     for (const entry of req.entries) {
       const existing = this.log.find(e => e.index === entry.index);
       if (existing) {
         if (existing.term !== entry.term) {
           this.log = this.log.filter(e => e.index < entry.index);
           this.log.push(entry);
+          logChanged = true;
         }
       } else {
         this.log.push(entry);
+        logChanged = true;
       }
+    }
+
+    if (logChanged) {
+      this.persistLog();
     }
 
     if (req.leaderCommit > this.commitIndex) {
@@ -684,6 +711,7 @@ export class RaftNode {
 
     if (canVote && logOk) {
       this.votedFor = req.candidateId;
+      this.persistState();
       this.resetElectionTimer();
       this.logger.info(`Vote diberikan ke ${req.candidateId.ip}:${req.candidateId.port}`);
       return { term: this.currentTerm, voteGranted: true };
@@ -721,6 +749,7 @@ export class RaftNode {
         command,
       };
       this.log.push(entry);
+      this.persistLog();
 
       const waitForCommit = this.waitForCommit(entry.index);
 
@@ -854,6 +883,7 @@ export class RaftNode {
       command: { type: 'add_node', address: req.address },
     };
     this.log.push(entry);
+    this.persistLog();
 
     const waitForCommit = this.waitForCommit(entry.index);
 
@@ -903,6 +933,7 @@ export class RaftNode {
       command: { type: 'remove_node', address: req.address },
     };
     this.log.push(entry);
+    this.persistLog();
 
     const waitForCommit = this.waitForCommit(entry.index);
 
@@ -1079,6 +1110,13 @@ export class RaftNode {
    * Restore state dari persisted snapshot dan log saat startup
    */
   private restoreFromPersistence(): void {
+    const persistedState = this.storage.loadRaftState();
+    if (persistedState) {
+      this.currentTerm = persistedState.currentTerm;
+      this.votedFor = persistedState.votedFor;
+      this.logger.info(`Memuat state persisten: term=${this.currentTerm}, votedFor=${this.votedFor ? `${this.votedFor.ip}:${this.votedFor.port}` : 'null'}`);
+    }
+
     // Load snapshot terakhir
     const snapshot = this.storage.loadLatestSnapshot();
 
