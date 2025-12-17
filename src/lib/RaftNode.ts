@@ -297,7 +297,9 @@ export class RaftNode {
     if (this.nodeType !== NodeType.LEADER) return;
 
     const peers = this.clusterAddresses.filter(a => !a.equals(this.address));
-    this.logger.info(`Mengirim heartbeat ke ${peers.length} node`);
+    peers.map((p)=>{
+      this.logger.info(`Mengirim heartbeat ke ${p}`);
+    })
 
     for (const peer of peers) {
       this.sendAppendEntries(peer);
