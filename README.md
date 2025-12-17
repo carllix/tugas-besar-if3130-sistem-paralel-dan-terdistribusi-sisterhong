@@ -28,7 +28,7 @@
 
 ### Prerequisites
 
-- Node.js v18 atau lebih baru
+- Node.js v22 atau lebih baru
 - npm
 
 ### Setup
