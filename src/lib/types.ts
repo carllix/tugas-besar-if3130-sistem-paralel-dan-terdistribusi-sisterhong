@@ -5,7 +5,7 @@ export const CONFIG = {
   HEARTBEAT_INTERVAL: 150,
   ELECTION_TIMEOUT_MIN: 300,
   ELECTION_TIMEOUT_MAX: 500,
-  RPC_TIMEOUT: 100,
+  RPC_TIMEOUT: 2000,
   CLIENT_REQUEST_TIMEOUT: 5000,
   LOG_COMPACTION_THRESHOLD: 100,  // Trigger snapshot saat log > 100 entries
   SNAPSHOT_DIR: 'snapshots',       // Directory untuk menyimpan snapshots
