@@ -79,7 +79,9 @@ export function parseCommand(commandStr: string): {
       return { type: 'get', key: parts[1] };
 
     case 'set':
-      if (!parts[1] || !parts[2]) throw new Error('SET memerlukan key dan value');
+      // if (!parts[1] || !parts[2]) throw new Error('SET memerlukan key dan value');
+      //debug set key value:kosong, part[2] = value kosong
+      if (!parts[1]) { throw new Error('SET memerlukan key dan value');} 
       return { type: 'set', key: parts[1], value: parts.slice(2).join(' ') };
 
     case 'strln':
@@ -91,7 +93,9 @@ export function parseCommand(commandStr: string): {
       return { type: 'del', key: parts[1] };
 
     case 'append':
-      if (!parts[1] || !parts[2]) throw new Error('APPEND memerlukan key dan value');
+      // if (!parts[1] || !parts[2]) throw new Error('APPEND memerlukan key dan value');
+      //debug append key value:kosong, part[2] = value kosong
+      if (!parts[1]) { throw new Error('APPEND memerlukan key dan value');} 
       return { type: 'append', key: parts[1], value: parts.slice(2).join(' ') };
 
     case 'transaction': {

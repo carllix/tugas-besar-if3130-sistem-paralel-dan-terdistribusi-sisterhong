@@ -118,7 +118,9 @@ class Client {
           break;
 
         case 'set':
-          if (!parts[1] || !parts[2]) { console.log('Usage: set <key> <value>'); return; }
+          // if (!parts[1] || !parts[2]) { console.log('Usage: set <key> <value>'); return; } 
+          //debug set key value:kosong, part[2] = value kosong
+          if (!parts[1]) { console.log('Usage: set <key> <value>'); return; } 
           await this.execute(`set ${parts[1]} ${parts.slice(2).join(' ')}`);
           break;
 
@@ -133,7 +135,9 @@ class Client {
           break;
 
         case 'append':
-          if (!parts[1] || !parts[2]) { console.log('Usage: append <key> <value>'); return; }
+          // if (!parts[1] || !parts[2]) { console.log('Usage: append <key> <value>'); return; }
+          //debug append key value:kosong, part[2] = value kosong
+          if (!parts[1]) { console.log('Usage: append <key> <value>'); return; }
           await this.execute(`append ${parts[1]} ${parts.slice(2).join(' ')}`);
           break;
 
@@ -157,6 +161,17 @@ class Client {
 
         case 'snapshot':
           await this.createSnapshot();
+          break;
+
+        case 'connect_node':
+          if (!parts[1]) { console.log('Usage: connect_node <ip:port>'); return; }
+          this.server = Address.fromString(parts[1]); 
+          console.log(`Terhubung ke node: ${this.server}`);
+          break;
+
+        case 'add':
+          if (!parts[1]) { console.log('Usage: add <ip:port>'); return; }
+          await this.addMember(parts[1]);
           break;
 
         case 'exit':
@@ -189,6 +204,57 @@ class Client {
     } catch (error) {
       console.log(`Gagal connect: ${error instanceof Error ? error.message : error}`);
       this.server = null;
+    }
+  }
+
+  private async addMember(addrStr: string): Promise<void> {
+    if (!this.server) {
+      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
+      return;
+    }
+
+    let targetAddr: Address;
+    try {
+      targetAddr = Address.fromString(addrStr);
+    } catch {
+      console.log('Format alamat tidak valid. Gunakan format ip:port');
+      return;
+    }
+
+    let server = this.server;
+    let attempts = 0;
+
+    while (attempts < 5) {
+      try {
+        const response = await this.rpc.send<{
+          success: boolean;
+          clusterAddresses?: AddressInfo[];
+          error?: string;
+          leaderAddress?: AddressInfo;
+        }>(server, 'apply_membership', { address: targetAddr.toJSON() });
+
+        if (response.success) {
+          console.log(`Node ${targetAddr} berhasil ditambahkan ke cluster!`);
+          if (response.clusterAddresses) {
+            console.log('Cluster saat ini:');
+            for (const addr of response.clusterAddresses) {
+              console.log(`  - ${addr.ip}:${addr.port}`);
+            }
+          }
+          return;
+        } else if (response.leaderAddress) {
+          server = Address.fromInfo(response.leaderAddress);
+          console.log(`Redirect ke leader: ${server}`);
+          this.server = server;
+          attempts++;
+        } else {
+          console.log(`Gagal menambah member: ${response.error || 'Unknown error'}`);
+          return;
+        }
+      } catch (error) {
+        console.log(`Server ${server} error: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
     }
   }
 
