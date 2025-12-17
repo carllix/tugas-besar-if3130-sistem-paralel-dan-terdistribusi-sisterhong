@@ -29,6 +29,36 @@ export class KVStore {
     this.data.set(key, existing + value);
     return 'OK';
   }
+
+  // ===== Snapshot Support Methods =====
+
+  /**
+   * Export state sebagai plain object untuk serialization
+   */
+  exportState(): Record<string, string> {
+    const state: Record<string, string> = {};
+    this.data.forEach((value, key) => {
+      state[key] = value;
+    });
+    return state;
+  }
+
+  /**
+   * Import state dari plain object untuk restore dari snapshot
+   */
+  importState(state: Record<string, string>): void {
+    this.data.clear();
+    Object.entries(state).forEach(([key, value]) => {
+      this.data.set(key, value);
+    });
+  }
+
+  /**
+   * Clear semua data (untuk testing)
+   */
+  clear(): void {
+    this.data.clear();
+  }
 }
 
 export function parseCommand(commandStr: string): {

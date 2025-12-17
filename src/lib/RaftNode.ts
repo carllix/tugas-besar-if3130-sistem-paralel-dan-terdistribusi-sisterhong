@@ -9,9 +9,13 @@ import {
   AppendEntriesResponse,
   RequestVoteRequest,
   RequestVoteResponse,
+  Snapshot,
+  InstallSnapshotRequest,
+  InstallSnapshotResponse,
 } from './types';
 import { Logger } from './Logger';
 import { RpcClient } from './RpcClient';
+import { PersistentStorage } from './PersistentStorage';
 
 export class RaftNode {
   private address: Address;
@@ -40,15 +44,24 @@ export class RaftNode {
 
   private app = new KVStore();
 
+  // Snapshot-related fields
+  private lastIncludedIndex = 0;  // Index dari log entry terakhir dalam snapshot
+  private lastIncludedTerm = 0;   // Term dari lastIncludedIndex
+  private storage: PersistentStorage;
+
 
   constructor(address: Address, private contactAddress?: Address) {
     this.address = address;
     this.logger = new Logger(address, NodeType.FOLLOWER);
     this.clusterAddresses.push(address);
+    this.storage = new PersistentStorage(address.toJSON());
   }
 
   async start(): Promise<void> {
     await this.startServer();
+
+    // Restore dari persisted snapshot dan log
+    this.restoreFromPersistence();
 
     if (this.contactAddress) {
       await this.joinCluster();
@@ -114,6 +127,10 @@ export class RaftNode {
         return this.handleApplyMembership(params as { address: AddressInfo });
       case 'remove_member':
         return this.handleRemoveMember(params as { address: AddressInfo });
+      case 'install_snapshot':
+        return this.handleInstallSnapshot(params as InstallSnapshotRequest);
+      case 'create_snapshot':
+        return this.handleCreateSnapshotRequest();
       default:
         throw new Error(`Method tidak dikenal: ${method}`);
     }
@@ -297,9 +314,7 @@ export class RaftNode {
     if (this.nodeType !== NodeType.LEADER) return;
 
     const peers = this.clusterAddresses.filter(a => !a.equals(this.address));
-    peers.map((p)=>{
-      this.logger.info(`Mengirim heartbeat ke ${p}`);
-    })
+    this.logger.info(`Mengirim heartbeat ke ${peers.length} node`);
 
     for (const peer of peers) {
       this.sendAppendEntries(peer);
@@ -311,6 +326,14 @@ export class RaftNode {
   private async sendAppendEntries(peer: Address): Promise<void> {
     const peerKey = peer.toString();
     const nextIdx = this.nextIndex.get(peerKey) ?? this.getLastLogIndex() + 1;
+
+    // Jika follower terlalu jauh tertinggal (nextIdx <= lastIncludedIndex),
+    // kirim InstallSnapshot instead of AppendEntries
+    if (nextIdx <= this.lastIncludedIndex) {
+      await this.sendInstallSnapshot(peer);
+      return;
+    }
+
     const prevLogIndex = nextIdx - 1;
     const prevLogTerm = this.getLogTerm(prevLogIndex);
     const entries = this.log.filter(e => e.index >= nextIdx);
@@ -347,6 +370,49 @@ export class RaftNode {
     } catch {}
   }
 
+  /**
+   * Send InstallSnapshot RPC ke follower yang tertinggal
+   */
+  private async sendInstallSnapshot(peer: Address): Promise<void> {
+    const peerKey = peer.toString();
+
+    this.logger.info(`Sending InstallSnapshot to ${peer} (nextIndex: ${this.nextIndex.get(peerKey)}, lastIncludedIndex: ${this.lastIncludedIndex})`);
+
+    // Get current KVStore state
+    const kvStoreState = this.app.exportState();
+
+    const request: InstallSnapshotRequest = {
+      term: this.currentTerm,
+      leaderId: this.address.toJSON(),
+      lastIncludedIndex: this.lastIncludedIndex,
+      lastIncludedTerm: this.lastIncludedTerm,
+      data: {
+        kvStore: kvStoreState,
+        clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+      },
+    };
+
+    try {
+      const response = await this.rpcClient.send<InstallSnapshotResponse>(
+        peer, 'install_snapshot', request
+      );
+
+      if (response.term > this.currentTerm) {
+        this.becomeFollower(response.term, 'received higher term in InstallSnapshot response');
+        return;
+      }
+
+      if (response.success) {
+        // Update nextIndex and matchIndex setelah snapshot terinstall
+        this.nextIndex.set(peerKey, this.lastIncludedIndex + 1);
+        this.matchIndex.set(peerKey, this.lastIncludedIndex);
+        this.logger.info(`InstallSnapshot successful for ${peer}`);
+      }
+    } catch (error) {
+      this.logger.error(`Failed to send InstallSnapshot to ${peer}: ${error}`);
+    }
+  }
+
   private updateCommitIndex(): void {
     const indices = Array.from(this.matchIndex.values());
     indices.push(this.getLastLogIndex());
@@ -373,6 +439,11 @@ export class RaftNode {
       this.lastApplied++;
       const entry = this.log.find(e => e.index === this.lastApplied);
       if (entry) this.applyEntry(entry);
+    }
+
+    // Check jika perlu create snapshot setelah apply entries
+    if (this.nodeType === NodeType.LEADER) {
+      this.checkAndCreateSnapshot();
     }
   }
 
@@ -411,14 +482,19 @@ export class RaftNode {
   }
 
   private getLastLogIndex(): number {
-    return this.log.length > 0 ? this.log[this.log.length - 1].index : 0;
+    return this.log.length > 0 ? this.log[this.log.length - 1].index : this.lastIncludedIndex;
   }
 
   private getLastLogTerm(): number {
-    return this.log.length > 0 ? this.log[this.log.length - 1].term : 0;
+    return this.log.length > 0 ? this.log[this.log.length - 1].term : this.lastIncludedTerm;
   }
 
   private getLogTerm(index: number): number {
+    // Check jika index adalah lastIncludedIndex (dari snapshot)
+    if (index === this.lastIncludedIndex) {
+      return this.lastIncludedTerm;
+    }
+
     const entry = this.log.find(e => e.index === index);
     return entry ? entry.term : 0;
   }
@@ -745,6 +821,196 @@ export class RaftNode {
       success: true,
       clusterAddresses: futureCluster.map(a => a.toJSON()),
     };
+  }
+
+  // ===== Snapshot Methods =====
+
+  /**
+   * Create snapshot dari current state
+   */
+  private createSnapshot(): void {
+    const lastLogIndex = this.getLastLogIndex();
+    const lastLogTerm = this.getLastLogTerm();
+
+    this.logger.info(`Creating snapshot at index ${lastLogIndex}, term ${lastLogTerm}`);
+
+    // Create snapshot object
+    const snapshot: Snapshot = {
+      lastIncludedIndex: lastLogIndex,
+      lastIncludedTerm: lastLogTerm,
+      data: new Map(Object.entries(this.app.exportState())),  // Convert Record to Map
+      clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+    };
+
+    // Save snapshot to disk
+    this.storage.saveSnapshot(snapshot);
+
+    // Update snapshot metadata
+    this.lastIncludedIndex = lastLogIndex;
+    this.lastIncludedTerm = lastLogTerm;
+
+    // Truncate log
+    this.truncateLog(lastLogIndex);
+
+    // Save remaining log to disk
+    this.storage.saveLog(this.log);
+
+    this.logger.info(`Snapshot created successfully. Log truncated from index 1 to ${lastLogIndex}`);
+  }
+
+  /**
+   * Truncate log entries sampai lastIncludedIndex
+   */
+  private truncateLog(lastIncludedIndex: number): void {
+    // Keep only entries after lastIncludedIndex
+    this.log = this.log.filter(entry => entry.index > lastIncludedIndex);
+
+    this.logger.info(`Log truncated. Remaining entries: ${this.log.length}`);
+  }
+
+  /**
+   * Check jika log size melebihi threshold, trigger snapshot
+   */
+  private checkAndCreateSnapshot(): void {
+    if (this.log.length >= CONFIG.LOG_COMPACTION_THRESHOLD) {
+      this.logger.info(`Log size (${this.log.length}) exceeds threshold (${CONFIG.LOG_COMPACTION_THRESHOLD}). Creating snapshot...`);
+      this.createSnapshot();
+    }
+  }
+
+  /**
+   * Handle InstallSnapshot RPC dari leader
+   */
+  private handleInstallSnapshot(req: InstallSnapshotRequest): InstallSnapshotResponse {
+    this.logger.info(`Received InstallSnapshot from ${req.leaderId.ip}:${req.leaderId.port}`);
+
+    // Reply false jika term lebih kecil
+    if (req.term < this.currentTerm) {
+      return { term: this.currentTerm, success: false };
+    }
+
+    // Update term jika lebih besar
+    if (req.term > this.currentTerm) {
+      this.becomeFollower(req.term, 'received InstallSnapshot with higher term');
+    }
+
+    // Reset election timer
+    this.resetElectionTimer();
+
+    // Update leader address
+    this.leaderAddress = Address.fromInfo(req.leaderId);
+
+    try {
+      // Restore KVStore state dari snapshot
+      this.app.importState(req.data.kvStore);
+
+      // Update cluster addresses
+      this.clusterAddresses = req.data.clusterAddresses.map(a => Address.fromInfo(a));
+
+      // Update snapshot metadata
+      this.lastIncludedIndex = req.lastIncludedIndex;
+      this.lastIncludedTerm = req.lastIncludedTerm;
+
+      // Discard log entries sampai lastIncludedIndex
+      this.log = this.log.filter(entry => entry.index > req.lastIncludedIndex);
+
+      // Save snapshot to disk
+      const snapshot: Snapshot = {
+        lastIncludedIndex: req.lastIncludedIndex,
+        lastIncludedTerm: req.lastIncludedTerm,
+        data: new Map(Object.entries(req.data.kvStore)),
+        clusterAddresses: req.data.clusterAddresses,
+      };
+      this.storage.saveSnapshot(snapshot);
+      this.storage.saveLog(this.log);
+
+      // Update commitIndex and lastApplied
+      if (this.commitIndex < req.lastIncludedIndex) {
+        this.commitIndex = req.lastIncludedIndex;
+      }
+      if (this.lastApplied < req.lastIncludedIndex) {
+        this.lastApplied = req.lastIncludedIndex;
+      }
+
+      this.logger.info(`Snapshot installed successfully at index ${req.lastIncludedIndex}`);
+
+      return { term: this.currentTerm, success: true };
+    } catch (error) {
+      this.logger.error(`Failed to install snapshot: ${error}`);
+      return { term: this.currentTerm, success: false };
+    }
+  }
+
+  /**
+   * Handle manual snapshot creation request (untuk testing)
+   */
+  private handleCreateSnapshotRequest(): { success: boolean; message: string; lastIncludedIndex?: number } {
+    if (this.nodeType !== NodeType.LEADER) {
+      return {
+        success: false,
+        message: 'Only leader can create snapshot',
+      };
+    }
+
+    try {
+      const beforeSize = this.log.length;
+      this.createSnapshot();
+      const afterSize = this.log.length;
+
+      return {
+        success: true,
+        message: `Snapshot created. Log size reduced from ${beforeSize} to ${afterSize}`,
+        lastIncludedIndex: this.lastIncludedIndex,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: `Failed to create snapshot: ${error instanceof Error ? error.message : error}`,
+      };
+    }
+  }
+
+  /**
+   * Restore state dari persisted snapshot dan log saat startup
+   */
+  private restoreFromPersistence(): void {
+    // Load snapshot terakhir
+    const snapshot = this.storage.loadLatestSnapshot();
+
+    if (snapshot) {
+      this.logger.info(`Restoring from snapshot at index ${snapshot.lastIncludedIndex}`);
+
+      // Restore KVStore state
+      const stateObj: Record<string, string> = {};
+      snapshot.data.forEach((value, key) => {
+        stateObj[key] = value;
+      });
+      this.app.importState(stateObj);
+
+      // Update snapshot metadata
+      this.lastIncludedIndex = snapshot.lastIncludedIndex;
+      this.lastIncludedTerm = snapshot.lastIncludedTerm;
+
+      // Update cluster addresses
+      this.clusterAddresses = snapshot.clusterAddresses.map(a => Address.fromInfo(a));
+
+      // Update commitIndex and lastApplied
+      this.commitIndex = snapshot.lastIncludedIndex;
+      this.lastApplied = snapshot.lastIncludedIndex;
+
+      this.logger.info(`Snapshot restored. lastIncludedIndex: ${this.lastIncludedIndex}`);
+    }
+
+    // Load log entries
+    const persistedLog = this.storage.loadLog();
+    if (persistedLog.length > 0) {
+      // Filter out entries yang sudah ada di snapshot
+      this.log = persistedLog.filter(entry => entry.index > this.lastIncludedIndex);
+      this.logger.info(`Loaded ${this.log.length} log entries from disk`);
+
+      // Apply uncommitted entries
+      this.applyCommittedEntries();
+    }
   }
 
   getAddress(): Address { return this.address; }

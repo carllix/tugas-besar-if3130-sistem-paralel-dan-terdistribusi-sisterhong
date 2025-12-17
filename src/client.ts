@@ -76,6 +76,7 @@ class Client {
     console.log('  log                   - Lihat log leader');
     console.log('  cluster               - Lihat daftar node cluster');
     console.log('  remove <ip:port>      - Hapus node dari cluster');
+    console.log('  snapshot              - Create snapshot (leader only, for testing)');
     console.log('  exit                  - Keluar');
     console.log('='.repeat(50));
     console.log('');
@@ -152,6 +153,10 @@ class Client {
         case 'remove':
           if (!parts[1]) { console.log('Usage: remove <ip:port>'); return; }
           await this.removeMember(parts[1]);
+          break;
+
+        case 'snapshot':
+          await this.createSnapshot();
           break;
 
         case 'exit':
@@ -458,6 +463,28 @@ class Client {
           return;
         }
       }
+    }
+  }
+
+  private async createSnapshot(): Promise<void> {
+    if (!this.server) {
+      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
+      return;
+    }
+
+    try {
+      const response = await this.rpc.send<{
+        success: boolean;
+        message: string;
+        lastIncludedIndex?: number;
+      }>(this.server, 'create_snapshot', {});
+
+      console.log(response.message);
+      if (response.lastIncludedIndex !== undefined) {
+        console.log(`Last included index: ${response.lastIncludedIndex}`);
+      }
+    } catch (error) {
+      console.log(`Error: ${error instanceof Error ? error.message : error}`);
     }
   }
 }
