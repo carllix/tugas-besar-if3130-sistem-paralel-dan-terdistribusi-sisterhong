@@ -33,6 +33,7 @@ export interface LogEntry {
 export interface AppendEntriesRequest {
   term: number;                           // Term leader saat ini
   leaderId: AddressInfo;                  // Alamat leader
+  publicAddress?: AddressInfo;            // Alamat publik (opsional)
   prevLogIndex: number;                   // Index entry sebelum entries baru
   prevLogTerm: number;                    // Term dari prevLogIndex
   entries: LogEntry[];                    // Entries baru (untuk heartbeat kosong)
@@ -47,6 +48,7 @@ export interface AppendEntriesResponse {
 export interface RequestVoteRequest {
   term: number;                           // Term candidate
   candidateId: AddressInfo;               // Alamat candidate
+  publicAddress?: AddressInfo;            // Alamat publik candidate
   lastLogIndex: number;                   // Index entry terakhir candidate
   lastLogTerm: number;                    // Term entry terakhir candidate
 }

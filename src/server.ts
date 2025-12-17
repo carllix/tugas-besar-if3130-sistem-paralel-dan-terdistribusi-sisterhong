@@ -1,11 +1,12 @@
 import { RaftNode } from './lib/RaftNode';
 import { Address } from './lib/Address';
 
-function parseArgs(): { ip: string; port: number; contact?: string } {
+function parseArgs(): { ip: string; port: number; contact?: string; publicAddress?: string } {
   const args = process.argv.slice(2);
   let ip = '127.0.0.1';
   let port = 5000;
   let contact: string | undefined;
+  let publicAddress: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
     switch (args[i]) {
@@ -21,6 +22,9 @@ function parseArgs(): { ip: string; port: number; contact?: string } {
       case '-c':
         contact = args[++i];
         break;
+      case '--public-address':
+        publicAddress = args[++i];
+        break;
       case '--help':
       case '-h':
         console.log(`
@@ -31,6 +35,7 @@ Usage: npm run start:server -- [options]
 Options:
   --ip, -i <ip>          IP address (default: 127.0.0.1)
   --port, -p <port>      Port (default: 5000)
+  --public-address <ip:port>  Alamat publik untuk client (opsional)
   --contact, -c <addr>   Contact node untuk join cluster (ip:port)
   --help, -h             Tampilkan bantuan
 
@@ -45,11 +50,11 @@ Contoh:
     }
   }
 
-  return { ip, port, contact };
+  return { ip, port, contact, publicAddress };
 }
 
 async function main(): Promise<void> {
-  const { ip, port, contact } = parseArgs();
+  const { ip, port, contact, publicAddress } = parseArgs();
 
   console.log('='.repeat(50));
   console.log('Raft KV Store Server');
@@ -61,7 +66,8 @@ async function main(): Promise<void> {
 
   const address = new Address(ip, port);
   const contactAddress = contact ? Address.fromString(contact) : undefined;
-  const node = new RaftNode(address, contactAddress);
+  const publicAddr = publicAddress ? Address.fromString(publicAddress) : undefined;
+  const node = new RaftNode(address, contactAddress, publicAddr);
 
   const shutdown = async () => {
     console.log('\nMematikan server...');

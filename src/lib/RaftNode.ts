@@ -48,6 +48,8 @@ export class RaftNode {
   private lastIncludedIndex = 0;  // Index dari log entry terakhir dalam snapshot
   private lastIncludedTerm = 0;   // Term dari lastIncludedIndex
   private storage: PersistentStorage;
+  private publicAddress?: Address;
+  private leaderPublicAddress: Address | null = null;
   private pendingCommands: Map<number, {
     resolve: (result: string) => void;
     reject: (error: Error) => void;
@@ -65,12 +67,23 @@ export class RaftNode {
     this.storage.saveLog(this.log);
   }
 
+  private getSelfPublicAddress(): Address {
+    return this.publicAddress ?? this.address;
+  }
 
-  constructor(address: Address, private contactAddress?: Address) {
+  private getLeaderRedirectAddress(): AddressInfo | undefined {
+    if (!this.leaderAddress) return undefined;
+    const addr = this.leaderPublicAddress ?? this.leaderAddress;
+    return addr.toJSON();
+  }
+
+
+  constructor(address: Address, private contactAddress?: Address, publicAddress?: Address) {
     this.address = address;
     this.logger = new Logger(address, NodeType.FOLLOWER);
     this.clusterAddresses.push(address);
     this.storage = new PersistentStorage(address.toJSON());
+    this.publicAddress = publicAddress;
   }
 
   async start(): Promise<void> {
@@ -182,6 +195,7 @@ export class RaftNode {
           this.applyCommittedEntries();
         }
         this.leaderAddress = this.contactAddress;
+        this.leaderPublicAddress = this.contactAddress;
         this.becomeFollower(this.currentTerm, 'joined cluster');
       } else if (response.leaderAddress) {
         this.contactAddress = Address.fromInfo(response.leaderAddress);
@@ -215,6 +229,8 @@ export class RaftNode {
     this.votesReceived = 0;
     this.nextIndex.clear();
     this.matchIndex.clear();
+    this.leaderAddress = null;
+    this.leaderPublicAddress = null;
 
     if (wasLeader) {
       this.stopHeartbeat();
@@ -244,6 +260,7 @@ export class RaftNode {
     this.nodeType = NodeType.LEADER;
     this.logger.setNodeType(NodeType.LEADER);
     this.leaderAddress = this.address;
+    this.leaderPublicAddress = this.getSelfPublicAddress();
 
     this.stopElectionTimer();
 
@@ -315,6 +332,7 @@ export class RaftNode {
     const request: RequestVoteRequest = {
       term: this.currentTerm,
       candidateId: this.address.toJSON(),
+      publicAddress: this.publicAddress?.toJSON(),
       lastLogIndex: this.getLastLogIndex(),
       lastLogTerm: this.getLastLogTerm(),
     };
@@ -375,6 +393,7 @@ export class RaftNode {
     const request: AppendEntriesRequest = {
       term: this.currentTerm,
       leaderId: this.address.toJSON(),
+      publicAddress: this.publicAddress?.toJSON(),
       prevLogIndex,
       prevLogTerm,
       entries,
@@ -525,6 +544,7 @@ export class RaftNode {
         this.stopTimers();
         this.nodeType = NodeType.FOLLOWER;
         this.leaderAddress = null;
+        this.leaderPublicAddress = null;
       }
       this.resolvePendingCommand(entry.index, `Node ${addr} dihapus`);
       return;
@@ -643,6 +663,9 @@ export class RaftNode {
 
     this.resetElectionTimer();
     this.leaderAddress = Address.fromInfo(req.leaderId);
+    this.leaderPublicAddress = req.publicAddress
+      ? Address.fromInfo(req.publicAddress)
+      : this.leaderAddress;
 
     if (req.prevLogIndex < this.lastIncludedIndex) {
       return { term: this.currentTerm, success: false };
@@ -735,7 +758,7 @@ export class RaftNode {
       return {
         success: false,
         error: 'Bukan leader',
-        leaderAddress: this.leaderAddress?.toJSON(),
+        leaderAddress: this.getLeaderRedirectAddress(),
       };
     }
 
@@ -828,7 +851,7 @@ export class RaftNode {
       return {
         success: false,
         error: 'Bukan leader',
-        leaderAddress: this.leaderAddress?.toJSON(),
+        leaderAddress: this.getLeaderRedirectAddress(),
       };
     }
 
@@ -846,14 +869,14 @@ export class RaftNode {
       return {
         success: false,
         error: 'Bukan leader',
-        leaderAddress: this.leaderAddress?.toJSON(),
+        leaderAddress: this.getLeaderRedirectAddress(),
       };
     }
 
     return {
       success: true,
       clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
-      leaderAddress: this.address.toJSON(),
+      leaderAddress: this.getSelfPublicAddress().toJSON(),
     };
   }
 
@@ -868,7 +891,7 @@ export class RaftNode {
       return {
         success: false,
         error: 'Bukan leader',
-        leaderAddress: this.leaderAddress?.toJSON(),
+        leaderAddress: this.getLeaderRedirectAddress(),
       };
     }
 
@@ -918,7 +941,7 @@ export class RaftNode {
       return {
         success: false,
         error: 'Bukan leader',
-        leaderAddress: this.leaderAddress?.toJSON(),
+        leaderAddress: this.getLeaderRedirectAddress(),
       };
     }
 

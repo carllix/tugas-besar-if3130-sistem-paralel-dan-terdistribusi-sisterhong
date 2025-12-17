@@ -20,9 +20,9 @@
 | Leader Election        | Selesai |
 | Log Replication        | Selesai |
 | Membership Change      | Selesai |
-| Unit Testing (bonus)   | Setengah jadi |
+| Unit Testing (bonus)   | Selesai |
 | Transaction (bonus)    | Selesai |
-| Log Compaciton (bonus) | blm selesai |
+| Log Compaciton (bonus) | Selesai |
 
 ## Instalasi
 
@@ -71,6 +71,8 @@ npm run start:server -- --ip 127.0.0.1 --port 5003 --contact 127.0.0.1:5001
 npm run start:server -- --ip 127.0.0.1 --port 5004 --contact 127.0.0.1:5001
 ```
 
+> Opsional: tambahkan `--public-address <ip:port>` bila alamat yang diiklankan kepada client berbeda dengan alamat internal node (contoh: menjalankan server di dalam container namun client berada di host).
+
 ### Menjalankan Client
 
 ```bash
@@ -79,6 +81,33 @@ npm run start:client
 
 # Dengan server awal
 npm run start:client -- --server 127.0.0.1:5001
+```
+
+### Menjalankan Demo dengan Docker
+
+Setup docker-compose untuk menjalankan multi-node cluster.
+
+```bash
+docker compose up --build
+```
+
+Perintah tersebut menjalankan empat node (node1 leader awal, node2-node4 follower) dengan port 5001-5004 yang diekspos ke host. Setiap node mengiklankan alamat publik `127.0.0.1:<port>` sehingga client di host dapat langsung terhubung. Gunakan client lokal:
+
+```bash
+npm run start:client -- --server 127.0.0.1:5001
+```
+
+Variabel lingkungan penting pada `docker-compose.yml`:
+
+- `NODE_IP`: alamat internal yang digunakan antar-node (default = hostname layanan Docker).
+- `NODE_PORT`: port RPC internal.
+- `CONTACT_ADDRESS`: alamat leader yang dijadikan kontak saat join cluster (opsional).
+- `PUBLIC_ADDRESS`: alamat yang diumumkan ke client (misal `127.0.0.1:5001` di host).
+
+Untuk menghentikan semua kontainer dan menghapus data persisten (logs & snapshots):
+
+```bash
+docker compose down -v
 ```
 
 ### Perintah Client
