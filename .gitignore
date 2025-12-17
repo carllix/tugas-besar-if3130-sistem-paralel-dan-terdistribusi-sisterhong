@@ -23,3 +23,7 @@ npm-debug.log*
 
 # Environment
 .env
+
+# Others
+logs/
+snapshots/
