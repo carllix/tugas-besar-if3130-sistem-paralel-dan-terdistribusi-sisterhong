@@ -79,10 +79,15 @@ export class RaftNode {
     // Restore dari persisted snapshot dan log
     this.restoreFromPersistence();
 
-    if (this.contactAddress) {
+    const hasState = this.storage.loadRaftState() || this.storage.hasSnapshot() || this.storage.hasLog();
+    const shouldJoin = !hasState && this.contactAddress;
+
+    if (shouldJoin) {
       await this.joinCluster();
-    } else {
+    } else if (!hasState && !this.contactAddress) {
       this.becomeLeader();
+    } else {
+      this.becomeFollower(this.currentTerm, 'startup with existing state');
     }
 
     this.logger.info('Node started');
