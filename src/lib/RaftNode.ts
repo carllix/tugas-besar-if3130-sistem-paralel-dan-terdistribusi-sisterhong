@@ -48,6 +48,11 @@ export class RaftNode {
   private lastIncludedIndex = 0;  // Index dari log entry terakhir dalam snapshot
   private lastIncludedTerm = 0;   // Term dari lastIncludedIndex
   private storage: PersistentStorage;
+  private pendingCommands: Map<number, {
+    resolve: (result: string) => void;
+    reject: (error: Error) => void;
+    timeout: NodeJS.Timeout;
+  }> = new Map();
 
 
   constructor(address: Address, private contactAddress?: Address) {
@@ -74,6 +79,7 @@ export class RaftNode {
 
   async stop(): Promise<void> {
     this.stopTimers();
+    this.rejectPendingCommands('Node stopped');
     if (this.server) {
       await new Promise<void>(resolve => this.server!.close(() => resolve()));
     }
@@ -187,7 +193,10 @@ export class RaftNode {
     this.nextIndex.clear();
     this.matchIndex.clear();
 
-    if (wasLeader) this.stopHeartbeat();
+    if (wasLeader) {
+      this.stopHeartbeat();
+      this.rejectPendingCommands('Leadership changed before command committed');
+    }
     this.resetElectionTimer();
 
     this.logger.info(`Menjadi FOLLOWER. Alasan: ${reason}`);
@@ -484,11 +493,61 @@ export class RaftNode {
       }
     } else if (cmd.type !== 'noop') {
       try {
-        executeCommand(this.app, cmd);
+        const result = executeCommand(this.app, cmd);
+        this.resolvePendingCommand(entry.index, result);
       } catch (e) {
-        this.logger.error(`[FAIL] Gagal apply command ${cmd.type}: ${e}`);
+        const error = e instanceof Error ? e : new Error(String(e));
+        this.rejectPendingCommand(entry.index, error);
+        this.logger.error(`[FAIL] Gagal apply command ${cmd.type}: ${error.message}`);
       }
     }
+  }
+
+  private waitForCommit(index: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      if (this.pendingCommands.has(index)) {
+        reject(new Error('Pending command already registered'));
+        return;
+      }
+
+      const timeout = setTimeout(() => {
+        this.pendingCommands.delete(index);
+        reject(new Error('Timeout menunggu commit dari command'));
+      }, CONFIG.CLIENT_REQUEST_TIMEOUT);
+
+      this.pendingCommands.set(index, {
+        resolve: (result: string) => {
+          clearTimeout(timeout);
+          this.pendingCommands.delete(index);
+          resolve(result);
+        },
+        reject: (error: Error) => {
+          clearTimeout(timeout);
+          this.pendingCommands.delete(index);
+          reject(error);
+        },
+        timeout,
+      });
+    });
+  }
+
+  private resolvePendingCommand(index: number, result: string): void {
+    const pending = this.pendingCommands.get(index);
+    if (!pending) return;
+    pending.resolve(result);
+  }
+
+  private rejectPendingCommand(index: number, error: Error): void {
+    const pending = this.pendingCommands.get(index);
+    if (!pending) return;
+    pending.reject(error);
+  }
+
+  private rejectPendingCommands(reason: string): void {
+    for (const pending of this.pendingCommands.values()) {
+      pending.reject(new Error(reason));
+    }
+    this.pendingCommands.clear();
   }
 
   private getLastLogIndex(): number {
@@ -613,12 +672,12 @@ export class RaftNode {
     return { term: this.currentTerm, voteGranted: false };
   }
 
-  private handleExecute(req: { command: string }): {
+  private async handleExecute(req: { command: string }): Promise<{
     success: boolean;
     result?: string;
     error?: string;
     leaderAddress?: AddressInfo;
-  } {
+  }> {
     if (this.nodeType !== NodeType.LEADER) {
       return {
         success: false,
@@ -636,30 +695,6 @@ export class RaftNode {
         return { success: true, result };
       }
 
-      if (command.type === 'transaction') {
-        const entry: LogEntry = {
-          term: this.currentTerm,
-          index: this.getLastLogIndex() + 1,
-          command,
-        };
-        this.log.push(entry);
-
-        if (this.clusterAddresses.length === 1) {
-          this.commitIndex = entry.index;
-          this.applyCommittedEntries();
-        }
-
-        this.sendHeartbeat();
-
-        try {
-          const result = executeCommand(this.app, command);
-          return { success: true, result };
-        } catch (error) {
-          return { success: true, result: `Transaction queued (will execute after commit)` };
-        }
-      }
-
-      // Write commands (set, append, del) masuk log
       const entry: LogEntry = {
         term: this.currentTerm,
         index: this.getLastLogIndex() + 1,
@@ -667,14 +702,17 @@ export class RaftNode {
       };
       this.log.push(entry);
 
+      const waitForCommit = this.waitForCommit(entry.index);
+
       if (this.clusterAddresses.length === 1) {
         this.commitIndex = entry.index;
         this.applyCommittedEntries();
+      } else {
+        this.sendHeartbeat();
       }
 
-      this.sendHeartbeat();
-
-      return { success: true, result: 'OK' };
+      const result = await waitForCommit;
+      return { success: true, result };
     } catch (error) {
       return {
         success: false,
