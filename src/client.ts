@@ -15,6 +15,15 @@ class Client {
     });
   }
 
+  private disconnect(): void {
+    if (this.server) {
+      console.log(`Memutus koneksi dari ${this.server}`);
+    } else {
+      console.log('Tidak sedang terhubung ke server mana pun');
+    }
+    this.server = null;
+  }
+
   async start(initialServer?: string): Promise<void> {
     console.log('='.repeat(50));
     console.log('Raft KV Store Client');
@@ -32,6 +41,7 @@ class Client {
     console.log('  cluster               - Lihat daftar node cluster');
     console.log('  remove <ip:port>      - Hapus node dari cluster');
     console.log('  snapshot              - Create snapshot (leader only, for testing)');
+    console.log('  disconnect            - Putuskan koneksi dari server aktif');
     console.log('  exit                  - Keluar');
     console.log('='.repeat(50));
     console.log('');
@@ -134,6 +144,10 @@ class Client {
           console.log('Sampai jumpa!');
           this.rl.close();
           process.exit(0);
+
+        case 'disconnect':
+          this.disconnect();
+          break;
 
         default:
           console.log(`Perintah tidak dikenal: ${cmd}`);
