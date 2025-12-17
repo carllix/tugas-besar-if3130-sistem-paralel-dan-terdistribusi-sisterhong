@@ -474,7 +474,17 @@ export class RaftNode {
       if (!this.clusterAddresses.some(a => a.equals(addr))) {
         this.clusterAddresses.push(addr);
         this.logger.info(`[MEMBERSHIP] Node ${addr} ditambahkan ke cluster`);
+
+        if (this.nodeType === NodeType.LEADER) {
+          this.nextIndex.set(addr.toString(), this.getLastLogIndex() + 1);
+          this.matchIndex.set(addr.toString(), 0);
+
+          // Kirim heartbeat supaya node baru langsung sync
+          this.sendHeartbeat();
+        }
       }
+      this.resolvePendingCommand(entry.index, `Node ${addr} ditambahkan`);
+      return;
     } else if (cmd.type === 'remove_node' && cmd.address) {
       const addr = Address.fromInfo(cmd.address);
       this.clusterAddresses = this.clusterAddresses.filter(a => !a.equals(addr));
@@ -491,6 +501,8 @@ export class RaftNode {
         this.nodeType = NodeType.FOLLOWER;
         this.leaderAddress = null;
       }
+      this.resolvePendingCommand(entry.index, `Node ${addr} dihapus`);
+      return;
     } else if (cmd.type !== 'noop') {
       try {
         const result = executeCommand(this.app, cmd);
@@ -607,7 +619,15 @@ export class RaftNode {
     this.resetElectionTimer();
     this.leaderAddress = Address.fromInfo(req.leaderId);
 
-    if (req.prevLogIndex > 0) {
+    if (req.prevLogIndex < this.lastIncludedIndex) {
+      return { term: this.currentTerm, success: false };
+    }
+
+    if (req.prevLogIndex === this.lastIncludedIndex) {
+      if (req.prevLogTerm !== this.lastIncludedTerm) {
+        return { term: this.currentTerm, success: false };
+      }
+    } else if (req.prevLogIndex > 0) {
       const entry = this.log.find(e => e.index === req.prevLogIndex);
       if (!entry || entry.term !== req.prevLogTerm) {
         return { term: this.currentTerm, success: false };
@@ -803,13 +823,13 @@ export class RaftNode {
     };
   }
 
-  private handleApplyMembership(req: { address: AddressInfo }): {
+  private async handleApplyMembership(req: { address: AddressInfo }): Promise<{
     success: boolean;
     error?: string;
     leaderAddress?: AddressInfo;
     clusterAddresses?: AddressInfo[];
     log?: LogEntry[];
-  } {
+  }> {
     if (this.nodeType !== NodeType.LEADER) {
       return {
         success: false,
@@ -835,12 +855,16 @@ export class RaftNode {
     };
     this.log.push(entry);
 
-    this.clusterAddresses.push(newAddr);
-    this.nextIndex.set(newAddr.toString(), this.getLastLogIndex() + 1);
-    this.matchIndex.set(newAddr.toString(), 0);
+    const waitForCommit = this.waitForCommit(entry.index);
 
-    this.logger.info(`Node ${newAddr} bergabung ke cluster`);
-    this.sendHeartbeat();
+    if (this.clusterAddresses.length === 1) {
+      this.commitIndex = entry.index;
+      this.applyCommittedEntries();
+    } else {
+      this.sendHeartbeat();
+    }
+
+    await waitForCommit;
 
     return {
       success: true,
@@ -849,12 +873,12 @@ export class RaftNode {
     };
   }
 
-  private handleRemoveMember(req: { address: AddressInfo }): {
+  private async handleRemoveMember(req: { address: AddressInfo }): Promise<{
     success: boolean;
     error?: string;
     leaderAddress?: AddressInfo;
     clusterAddresses?: AddressInfo[];
-  } {
+  }> {
     if (this.nodeType !== NodeType.LEADER) {
       return {
         success: false,
@@ -879,13 +903,21 @@ export class RaftNode {
       command: { type: 'remove_node', address: req.address },
     };
     this.log.push(entry);
-    this.logger.info(`Menambahkan entry remove_node untuk ${removeAddr}`);
-    this.sendHeartbeat();
 
-    const futureCluster = this.clusterAddresses.filter(a => !a.equals(removeAddr));
+    const waitForCommit = this.waitForCommit(entry.index);
+
+    if (this.clusterAddresses.length === 1) {
+      this.commitIndex = entry.index;
+      this.applyCommittedEntries();
+    } else {
+      this.sendHeartbeat();
+    }
+
+    await waitForCommit;
+
     return {
       success: true,
-      clusterAddresses: futureCluster.map(a => a.toJSON()),
+      clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
     };
   }
 
@@ -895,15 +927,21 @@ export class RaftNode {
    * Create snapshot dari current state
    */
   private createSnapshot(): void {
-    const lastLogIndex = this.getLastLogIndex();
-    const lastLogTerm = this.getLastLogTerm();
+    const snapshotIndex = this.lastApplied;
 
-    this.logger.info(`Creating snapshot at index ${lastLogIndex}, term ${lastLogTerm}`);
+    if (snapshotIndex <= this.lastIncludedIndex) {
+      this.logger.info(`Skip snapshot: tidak ada entry baru yang sudah committed`);
+      return;
+    }
+
+    const snapshotTerm = this.getLogTerm(snapshotIndex);
+
+    this.logger.info(`Creating snapshot at index ${snapshotIndex}, term ${snapshotTerm}`);
 
     // Create snapshot object
     const snapshot: Snapshot = {
-      lastIncludedIndex: lastLogIndex,
-      lastIncludedTerm: lastLogTerm,
+      lastIncludedIndex: snapshotIndex,
+      lastIncludedTerm: snapshotTerm,
       data: new Map(Object.entries(this.app.exportState())),  // Convert Record to Map
       clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
     };
@@ -912,16 +950,16 @@ export class RaftNode {
     this.storage.saveSnapshot(snapshot);
 
     // Update snapshot metadata
-    this.lastIncludedIndex = lastLogIndex;
-    this.lastIncludedTerm = lastLogTerm;
+    this.lastIncludedIndex = snapshotIndex;
+    this.lastIncludedTerm = snapshotTerm;
 
     // Truncate log
-    this.truncateLog(lastLogIndex);
+    this.truncateLog(snapshotIndex);
 
     // Save remaining log to disk
     this.storage.saveLog(this.log);
 
-    this.logger.info(`Snapshot created successfully. Log truncated from index 1 to ${lastLogIndex}`);
+    this.logger.info(`Snapshot created successfully. Log truncated sampai index ${snapshotIndex}`);
   }
 
   /**
@@ -938,8 +976,9 @@ export class RaftNode {
    * Check jika log size melebihi threshold, trigger snapshot
    */
   private checkAndCreateSnapshot(): void {
-    if (this.log.length >= CONFIG.LOG_COMPACTION_THRESHOLD) {
-      this.logger.info(`Log size (${this.log.length}) exceeds threshold (${CONFIG.LOG_COMPACTION_THRESHOLD}). Creating snapshot...`);
+    const committedEntriesSinceSnapshot = this.lastApplied - this.lastIncludedIndex;
+    if (committedEntriesSinceSnapshot >= CONFIG.LOG_COMPACTION_THRESHOLD) {
+      this.logger.info(`Committed entries since snapshot (${committedEntriesSinceSnapshot}) exceeds threshold (${CONFIG.LOG_COMPACTION_THRESHOLD}). Creating snapshot...`);
       this.createSnapshot();
     }
   }
