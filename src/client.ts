@@ -149,16 +149,45 @@ class Client {
       return;
     }
 
+    let target: Address;
     try {
-      this.server = Address.fromString(serverAddr);
-      console.log(`Terhubung ke ${this.server}`);
-      await this.execute('ping', false);
-
-      // Ambil info cluster untuk cache node-node yang tersedia
-      await this.fetchClusterInfo();
+      target = Address.fromString(serverAddr);
     } catch (error) {
-      console.log(`Gagal connect: ${error instanceof Error ? error.message : error}`);
-      this.server = null;
+      console.log(`Format alamat tidak valid: ${error instanceof Error ? error.message : error}`);
+      return;
+    }
+
+    let attempts = 0;
+
+    while (attempts < 5) {
+      try {
+        console.log(`Menghubungi ${target}...`);
+        const response = await this.rpc.send<{
+          success: boolean;
+          leaderAddress?: AddressInfo;
+          error?: string;
+        }>(target, 'execute', { command: 'ping' });
+
+        if (response.success) {
+          this.server = target;
+          console.log(`Terhubung ke ${this.server}`);
+          await this.fetchClusterInfo();
+          return;
+        }
+
+        if (response.leaderAddress) {
+          target = Address.fromInfo(response.leaderAddress);
+          console.log(`Redirect ke leader: ${target}`);
+          attempts++;
+          continue;
+        }
+
+        console.log(`Gagal connect: ${response.error || 'Unknown error'}`);
+        return;
+      } catch (error) {
+        console.log(`Gagal connect ke ${target}: ${error instanceof Error ? error.message : error}`);
+        return;
+      }
     }
   }
 
