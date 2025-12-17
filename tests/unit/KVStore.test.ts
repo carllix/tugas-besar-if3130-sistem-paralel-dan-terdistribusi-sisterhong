@@ -154,8 +154,8 @@ describe('parseCommand', () => {
     expect(() => parseCommand('get')).toThrow('GET memerlukan key');
   });
 
-  it('should throw error for set without value', () => {
-    expect(() => parseCommand('set key')).toThrow('SET memerlukan key dan value');
+  it('should allow set without explicit value (treated as empty string)', () => {
+    expect(parseCommand('set key')).toEqual({ type: 'set', key: 'key', value: '' });
   });
 });
 
@@ -201,6 +201,37 @@ describe('executeCommand', () => {
     store.set('k', 'hello');
     const result = executeCommand(store, { type: 'strln', key: 'k' });
     expect(result).toBe('5');
+  });
+});
+
+describe('executeTransaction', () => {
+  let store: KVStore;
+
+  beforeEach(() => {
+    store = new KVStore();
+  });
+
+  it('should execute all commands atomically', () => {
+    const output = executeTransaction(store, [
+      'set foo bar',
+      'append foo baz',
+      'strln foo',
+    ]);
+
+    expect(store.get('foo')).toBe('barbaz');
+    expect(output).toContain('TRANSACTION OK');
+    expect(output).toContain('strln foo');
+  });
+
+  it('should rollback state when a command fails', () => {
+    store.set('foo', 'initial');
+
+    expect(() => executeTransaction(store, [
+      'set foo should-not-stick',
+      'unknown command',
+    ])).toThrow(/Transaction failed/);
+
+    expect(store.get('foo')).toBe('initial');
   });
 });
 
@@ -260,7 +291,7 @@ describe('executeTransaction', () => {
   });
 
   it('should maintain atomicity - all or nothing', () => {
-    const commands = ['set a 1', 'set b 2', 'set c']; // 'set c' missing value
+    const commands = ['set a 1', 'set b 2', 'get']; // invalid command to force failure
 
     expect(() => executeTransaction(store, commands)).toThrow();
     expect(store.get('a')).toBe(''); // Nothing should be committed
