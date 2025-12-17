@@ -450,11 +450,21 @@ export class RaftNode {
   private applyEntry(entry: LogEntry): void {
     const cmd = entry.command;
 
+    if (cmd.type === 'set') {
+      this.logger.info(`[SET] Menulis data: SET key="${cmd.key}" value="${cmd.value}"`);
+    } else if (cmd.type === 'append') {
+      this.logger.info(`[APPEND] Menambahkan data: APPEND key="${cmd.key}" value="${cmd.value}"`);
+    } else if (cmd.type === 'del') {
+      this.logger.info(`[DEL] Menghapus data: DEL key="${cmd.key}"`);
+    } else if (cmd.type === 'transaction') {
+      this.logger.info(`[TRANSACTION] Mengeksekusi Transaksi: [${cmd.commands?.join('; ')}]`);
+    }
+
     if (cmd.type === 'add_node' && cmd.address) {
       const addr = Address.fromInfo(cmd.address);
       if (!this.clusterAddresses.some(a => a.equals(addr))) {
         this.clusterAddresses.push(addr);
-        this.logger.info(`Node ${addr} ditambahkan ke cluster`);
+        this.logger.info(`[MEMBERSHIP] Node ${addr} ditambahkan ke cluster`);
       }
     } else if (cmd.type === 'remove_node' && cmd.address) {
       const addr = Address.fromInfo(cmd.address);
@@ -464,10 +474,10 @@ export class RaftNode {
       this.nextIndex.delete(addrKey);
       this.matchIndex.delete(addrKey);
 
-      this.logger.info(`Node ${addr} dihapus dari cluster`);
+      this.logger.info(`[MEMBERSHIP] Node ${addr} dihapus dari cluster`);
 
       if (addr.equals(this.address)) {
-        this.logger.info('Node ini telah dihapus dari cluster - berhenti berpartisipasi');
+        this.logger.info('[STOP] Node ini telah dihapus dari cluster - berhenti berpartisipasi');
         this.stopTimers();
         this.nodeType = NodeType.FOLLOWER;
         this.leaderAddress = null;
@@ -476,7 +486,7 @@ export class RaftNode {
       try {
         executeCommand(this.app, cmd);
       } catch (e) {
-        this.logger.error(`Gagal apply command: ${e}`);
+        this.logger.error(`[FAIL] Gagal apply command ${cmd.type}: ${e}`);
       }
     }
   }
@@ -507,7 +517,25 @@ export class RaftNode {
 
     // Cek apakah leader adalah anggota cluster yang valid
     const leaderAddr = Address.fromInfo(req.leaderId);
-    const isMember = this.clusterAddresses.some(a => a.equals(leaderAddr));
+    let isMember = this.clusterAddresses.some(a => a.equals(leaderAddr));
+    if (!isMember && req.entries) {
+      const containsMyMembership = req.entries.some(entry => 
+        entry.command.type === 'add_node' && 
+        entry.command.address &&
+        this.address.equals(Address.fromInfo(entry.command.address))
+      );
+
+      if (containsMyMembership) {
+        this.becomeFollower(req.term, 'menerima AppendEntries dari leader');
+        this.logger.info(`[Membership] Menerima log inisialisasi membership dari Leader ${leaderAddr}`);
+        isMember = true; 
+        
+        if (!this.clusterAddresses.some(a => a.equals(leaderAddr))) {
+             this.clusterAddresses.push(leaderAddr);
+        }
+      }
+    }
+    
     if (!isMember) {
       this.logger.info(`Menolak AppendEntries dari ${req.leaderId.ip}:${req.leaderId.port} - bukan anggota cluster`);
       return { term: this.currentTerm, success: false };
