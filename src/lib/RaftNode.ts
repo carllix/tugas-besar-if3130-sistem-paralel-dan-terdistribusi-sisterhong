@@ -142,7 +142,7 @@ export class RaftNode {
         }
       });
 
-      this.server.listen(this.address.port, () => resolve());
+      this.server.listen(this.address.port, this.address.ip, () => resolve());
     });
   }
 
