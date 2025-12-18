@@ -1,79 +1,90 @@
-import axios from 'axios';
-import { Address } from './models/Address';
-import { RaftNode } from './models/RaftNode';
+import { RaftNode } from './lib/RaftNode';
+import { Address } from './lib/Address';
 
-function parseArgs(): {
-  address: Address;
-  contactAddress?: Address;
-} {
+function parseArgs(): { ip: string; port: number; contact?: string; publicAddress?: string } {
   const args = process.argv.slice(2);
+  let ip = '127.0.0.1';
+  let port = 5000;
+  let contact: string | undefined;
+  let publicAddress: string | undefined;
 
-  if (args.length < 2) {
-    console.error('Usage: node server.js <ip> <port> [contact_ip] [contact_port]');
-    console.error('');
-    console.error('Examples:');
-    console.error('  # Start leader node');
-    console.error('  node server.js 127.0.0.1 8001');
-    console.error('');
-    console.error('  # Start follower node');
-    console.error('  node server.js 127.0.0.1 8002 127.0.0.1 8001');
-    process.exit(1);
-  }
+  for (let i = 0; i < args.length; i++) {
+    switch (args[i]) {
+      case '--ip':
+      case '-i':
+        ip = args[++i];
+        break;
+      case '--port':
+      case '-p':
+        port = parseInt(args[++i], 10);
+        break;
+      case '--contact':
+      case '-c':
+        contact = args[++i];
+        break;
+      case '--public-address':
+        publicAddress = args[++i];
+        break;
+      case '--help':
+      case '-h':
+        console.log(`
+Raft KV Store Server
 
-  const [ip, portStr, contactIp, contactPortStr] = args;
-  const port = parseInt(portStr, 10);
+Usage: npm run start:server -- [options]
 
-  if (isNaN(port) || port < 1 || port > 65535) {
-    console.error(`Invalid port: ${portStr}`);
-    process.exit(1);
-  }
+Options:
+  --ip, -i <ip>          IP address (default: 127.0.0.1)
+  --port, -p <port>      Port (default: 5000)
+  --public-address <ip:port>  Alamat publik untuk client (opsional)
+  --contact, -c <addr>   Contact node untuk join cluster (ip:port)
+  --help, -h             Tampilkan bantuan
 
-  const address = new Address(ip, port);
-  let contactAddress: Address | undefined;
+Contoh:
+  # Node pertama (jadi leader)
+  npm run start:server -- --ip 127.0.0.1 --port 5001
 
-  if (contactIp && contactPortStr) {
-    const contactPort = parseInt(contactPortStr, 10);
-    if (isNaN(contactPort)) {
-      console.error(`Invalid contact port: ${contactPortStr}`);
-      process.exit(1);
+  # Node lain (join cluster)
+  npm run start:server -- --ip 127.0.0.1 --port 5002 --contact 127.0.0.1:5001
+`);
+        process.exit(0);
     }
-    contactAddress = new Address(contactIp, contactPort);
   }
 
-  return { address, contactAddress };
+  return { ip, port, contact, publicAddress };
 }
 
-async function main() {
-  console.log('RAFT Server Started');
-  console.log('='.repeat(30));
+async function main(): Promise<void> {
+  const { ip, port, contact, publicAddress } = parseArgs();
+
+  console.log('='.repeat(50));
+  console.log('Raft KV Store Server');
+  console.log('='.repeat(50));
+  console.log(`Address: ${ip}:${port}`);
+  console.log(`Contact: ${contact || '(tidak ada - akan jadi leader)'}`);
+  console.log('='.repeat(50));
   console.log('');
 
-  const { address, contactAddress } = parseArgs();
-  
-  const myUrl = `http://${address.ip}:${address.port}`;
-  
-  let contactUrl: string | undefined;
-  if (contactAddress) {
-      contactUrl = `http://${contactAddress.ip}:${contactAddress.port}`;
-  }
+  const address = new Address(ip, port);
+  const contactAddress = contact ? Address.fromString(contact) : undefined;
+  const publicAddr = publicAddress ? Address.fromString(publicAddress) : undefined;
+  const node = new RaftNode(address, contactAddress, publicAddr);
 
-  const node = new RaftNode(myUrl, contactUrl);
-  console.log(`Node instance created for: ${node.address}`);
+  const shutdown = async () => {
+    console.log('\nMematikan server...');
+    await node.stop();
+    process.exit(0);
+  };
 
-  if (contactUrl) {
-      console.log(`Mencoba bergabung ke cluster via ${contactUrl}...`);
-      try {
-          await axios.post(`${contactUrl}/cluster/join`, {
-              nodeAddress: myUrl
-          });
-          console.log("Berhasil mengirim request join.");
-      } catch (error: any) {
-          console.error("Gagal menghubungi contact node:", error.message);
-      }
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+
+  try {
+    await node.start();
+    console.log('Server berjalan. Tekan Ctrl+C untuk stop.\n');
+  } catch (error) {
+    console.error('Gagal start server:', error);
+    process.exit(1);
   }
 }
 
-main().catch(error => {
-  console.error('Fatal error:', error);
-  process.exit(1);
-});
+main().catch(console.error);

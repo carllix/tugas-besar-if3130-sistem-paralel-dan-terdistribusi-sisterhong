@@ -1,0 +1,83 @@
+services:
+  node1:
+    build: .
+    container_name: raft-node1
+    hostname: node1
+    environment:
+      NODE_IP: node1
+      NODE_PORT: 5001
+      PUBLIC_ADDRESS: 127.0.0.1:5001
+    ports:
+      - "5001:5001"
+    volumes:
+      - node1-logs:/app/logs
+      - node1-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
+
+  node2:
+    build: .
+    container_name: raft-node2
+    hostname: node2
+    depends_on:
+      - node1
+    environment:
+      NODE_IP: node2
+      NODE_PORT: 5002
+      CONTACT_ADDRESS: node1:5001
+      PUBLIC_ADDRESS: 127.0.0.1:5002
+    ports:
+      - "5002:5002"
+    volumes:
+      - node2-logs:/app/logs
+      - node2-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
+
+  node3:
+    build: .
+    container_name: raft-node3
+    hostname: node3
+    depends_on:
+      - node1
+    environment:
+      NODE_IP: node3
+      NODE_PORT: 5003
+      CONTACT_ADDRESS: node1:5001
+      PUBLIC_ADDRESS: 127.0.0.1:5003
+    ports:
+      - "5003:5003"
+    volumes:
+      - node3-logs:/app/logs
+      - node3-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
+
+  node4:
+    build: .
+    container_name: raft-node4
+    hostname: node4
+    depends_on:
+      - node1
+    environment:
+      NODE_IP: node4
+      NODE_PORT: 5004
+      CONTACT_ADDRESS: node1:5001
+      PUBLIC_ADDRESS: 127.0.0.1:5004
+    ports:
+      - "5004:5004"
+    volumes:
+      - node4-logs:/app/logs
+      - node4-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
+
+volumes:
+  node1-logs:
+  node1-snapshots:
+  node2-logs:
+  node2-snapshots:
+  node3-logs:
+  node3-snapshots:
+  node4-logs:
+  node4-snapshots:
