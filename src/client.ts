@@ -7,6 +7,7 @@ class Client {
   private server: Address | null = null;
   private knownNodes: Address[] = [];
   private rl: readline.Interface;
+  private readonly MAX_REDIRECT_ATTEMPTS = 5;
 
   constructor() {
     this.rl = readline.createInterface({
@@ -32,6 +33,11 @@ class Client {
     }
 
     this.prompt();
+  }
+
+  private isNotLeaderError(error?: string | null): boolean {
+    if (!error) return false;
+    return error.toLowerCase().includes('bukan leader');
   }
 
   private prompt(): void {
@@ -269,26 +275,51 @@ class Client {
   private async fetchClusterInfo(): Promise<void> {
     if (!this.server) return;
 
-    try {
-      const response = await this.rpc.send<{
-        success: boolean;
-        clusterAddresses?: AddressInfo[];
-        leaderAddress?: AddressInfo;
-      }>(this.server, 'request_cluster', {});
+    let server = this.server;
+    let attempts = 0;
 
-      if (response.success && response.clusterAddresses) {
-        this.knownNodes = response.clusterAddresses.map(addr => Address.fromInfo(addr));
+    while (attempts < this.MAX_REDIRECT_ATTEMPTS) {
+      try {
+        const response = await this.rpc.send<{
+          success: boolean;
+          clusterAddresses?: AddressInfo[];
+          leaderAddress?: AddressInfo;
+          error?: string;
+        }>(server, 'request_cluster', {});
 
-        // Update server ke leader yang sebenarnya
-        if (response.leaderAddress) {
-          const leader = Address.fromInfo(response.leaderAddress);
-          if (!leader.equals(this.server)) {
-            this.server = leader;
-            console.log(`Leader saat ini: ${this.server}`);
+        if (response.success && response.clusterAddresses) {
+          this.knownNodes = response.clusterAddresses.map(addr => Address.fromInfo(addr));
+          if (response.leaderAddress) {
+            const leader = Address.fromInfo(response.leaderAddress);
+            if (!leader.equals(this.server)) {
+              this.server = leader;
+              console.log(`Leader saat ini: ${this.server}`);
+            }
+          } else {
+            this.server = server;
           }
+          return;
         }
+
+        if (response.leaderAddress) {
+          server = Address.fromInfo(response.leaderAddress);
+          if (!server.equals(this.server ?? server)) {
+            console.log(`Redirect ke leader: ${server}`);
+          }
+          this.server = server;
+          attempts++;
+          continue;
+        }
+
+        if (this.isNotLeaderError(response.error)) {
+          attempts++;
+          continue;
+        }
+
+        return;
+      } catch (error) {
+        return;
       }
-    } catch (error) {
     }
   }
 
@@ -342,6 +373,23 @@ class Client {
           console.log(`Redirect ke leader: ${server}`);
           this.server = server;
           attempts++;
+        } else if (this.isNotLeaderError(response.error)) {
+          console.log(`Server ${server} bukan leader, mencoba mencari leader baru...`);
+          await this.fetchClusterInfo();
+          if (this.server && !this.server.equals(server)) {
+            server = this.server;
+            attempts++;
+            continue;
+          } else {
+            // Tidak mendapatkan info leader baru, coba cari node aktif lain
+            const availableNode = await this.findAvailableNode();
+            if (availableNode) {
+              this.server = availableNode;
+              server = availableNode;
+              attempts++;
+              continue;
+            }
+          }
         } else {
           console.log(`Error: ${response.error || 'Unknown error'}`);
           return;
