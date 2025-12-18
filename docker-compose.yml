@@ -12,6 +12,8 @@ services:
     volumes:
       - node1-logs:/app/logs
       - node1-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
 
   node2:
     build: .
@@ -29,6 +31,8 @@ services:
     volumes:
       - node2-logs:/app/logs
       - node2-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
 
   node3:
     build: .
@@ -46,6 +50,9 @@ services:
     volumes:
       - node3-logs:/app/logs
       - node3-snapshots:/app/snapshots
+    cap_add:
+      - NET_ADMIN
+
   node4:
     build: .
     container_name: raft-node4
@@ -62,7 +69,8 @@ services:
     volumes:
       - node4-logs:/app/logs
       - node4-snapshots:/app/snapshots
-
+    cap_add:
+      - NET_ADMIN
 
 volumes:
   node1-logs:

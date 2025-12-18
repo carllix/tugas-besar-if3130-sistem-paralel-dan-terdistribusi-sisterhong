@@ -143,9 +143,15 @@ npm run test:unit
 # Jalankan integration test saja
 npm run test:integration
 
+# Jalankan integration test dengan proses & port asli
+RUN_REAL_CLUSTER=1 npm run test:integration
+
 # Jalankan test dengan coverage report
 npm run test:coverage
 
 # Jalankan test dalam watch mode (auto-rerun saat ada perubahan)
 npm run test:watch
 ```
+
+> **Catatan:** Real-process integration test memakai `ts-node` untuk menjalankan beberapa server sungguhan melalui TCP port.
+> Test tersebut otomatis di-skip di lingkungan CI / sandbox dan hanya aktif bila `RUN_REAL_CLUSTER=1` diset ketika menjalankan Jest.
