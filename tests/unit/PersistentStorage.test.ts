@@ -81,6 +81,23 @@ describe('PersistentStorage', () => {
     expect(loaded[1].command.value).toBe('2');
   });
 
+  it('handles malformed log file gracefully', () => {
+    const filename = path.join(CONFIG.LOG_DIR, '127.0.0.1_6000_log.json');
+    fs.writeFileSync(filename, '{not-json');
+    const loaded = storage.loadLog();
+    expect(loaded).toEqual([]);
+  });
+
+  it('exposes helper flags for persisted data', () => {
+    expect(storage.hasPersistedData()).toBe(false);
+    storage.saveLog([{ term: 1, index: 1, command: { type: 'noop' } }]);
+    expect(storage.hasLog()).toBe(true);
+    expect(storage.hasPersistedData()).toBe(true);
+    storage.deleteLog();
+    expect(storage.hasLog()).toBe(false);
+    expect(storage.hasPersistedData()).toBe(false);
+  });
+
   it('cleanAll removes snapshots, logs, and state files', () => {
     storage.saveSnapshot({
       lastIncludedIndex: 5,
