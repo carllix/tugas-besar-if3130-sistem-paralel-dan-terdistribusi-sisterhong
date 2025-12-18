@@ -767,6 +767,19 @@ export class RaftNode {
 
       // Read-only commands dieksekusi langsung tanpa masuk log
       if (['ping', 'get', 'strln'].includes(command.type)) {
+        const logMsg = (() => {
+          switch (command.type) {
+            case 'ping':
+              return '[CLIENT] PING request';
+            case 'get':
+              return `[CLIENT] GET key="${command.key}"`;
+            case 'strln':
+              return `[CLIENT] STRLN key="${command.key}"`;
+            default:
+              return '[CLIENT] READ command';
+          }
+        })();
+        this.logger.info(logMsg);
         const result = executeCommand(this.app, command);
         return { success: true, result };
       }
