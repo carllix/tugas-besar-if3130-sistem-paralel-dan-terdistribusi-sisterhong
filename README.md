@@ -110,6 +110,44 @@ Untuk menghentikan semua kontainer dan menghapus data persisten (logs & snapshot
 docker compose down -v
 ```
 
+### Simulasi Jaringan Buruk (NetEm)
+
+Gunakan `tc netem` untuk meniru kondisi jaringan yang tidak stabil pada cluster Docker. Semua kontainer sudah diberikan kemampuan `NET_ADMIN`, sehingga perintah berikut bisa dijalankan langsung:
+
+```bash
+# Terapkan profil default pada satu kontainer
+docker exec raft-node1 sh -c 'tc qdisc replace dev eth0 root netem \
+  delay 100ms 50ms \
+  reorder 8% \
+  corrupt 5% \
+  duplicate 2% 5% \
+  loss 5%'
+
+# Hapus impairment dari kontainer tersebut
+docker exec raft-node1 sh -c 'tc qdisc del dev eth0 root'
+```
+
+Script `scripts/netem.sh` mempermudah penerapan aturan tersebut ke banyak kontainer sekaligus.
+
+```bash
+# Terapkan profil default ke semua kontainer compose
+./scripts/netem.sh apply
+
+# Terapkan hanya ke node tertentu
+./scripts/netem.sh apply raft-node2 raft-node3
+
+# Gunakan profil khusus (override via NETEM_CMD env)
+NETEM_CMD=$'tc qdisc replace dev eth0 root netem \\\\
+  delay 200ms 100ms \\\\
+  loss 10%' ./scripts/netem.sh apply raft-node4
+
+# Hapus semua impairment
+./scripts/netem.sh clear
+./scripts/netem.sh clear raft-node2
+```
+
+Script menerima nama kontainer apa pun (mis. `docker ps --format '{{.Names}}'`). Bila parameter dikosongkan maka seluruh kontainer default (`raft-node1`–`raft-node4`) akan disentuh. Perintah `clear` melakukan `tc qdisc del dev eth0 root` untuk memulihkan jaringan normal.
+
 ### Perintah Client
 
 ```
