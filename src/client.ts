@@ -25,26 +25,7 @@ class Client {
   }
 
   async start(initialServer?: string): Promise<void> {
-    console.log('='.repeat(50));
-    console.log('Raft KV Store Client');
-    console.log('='.repeat(50));
-    console.log('Perintah:');
-    console.log('  connect <ip:port>     - Connect ke server');
-    console.log('  ping                  - Cek koneksi');
-    console.log('  get <key>             - Ambil value');
-    console.log('  set <key> <value>     - Set value');
-    console.log('  strln <key>           - Panjang string');
-    console.log('  del <key>             - Hapus key');
-    console.log('  append <key> <val>    - Append value');
-    console.log('  transaction "<cmds>"  - Execute transaction (cmds separated by ;)');
-    console.log('  log                   - Lihat log leader');
-    console.log('  cluster               - Lihat daftar node cluster');
-    console.log('  remove <ip:port>      - Hapus node dari cluster');
-    console.log('  snapshot              - Create snapshot (leader only, for testing)');
-    console.log('  disconnect            - Putuskan koneksi dari server aktif');
-    console.log('  exit                  - Keluar');
-    console.log('='.repeat(50));
-    console.log('');
+    this.printHelp();
 
     if (initialServer) {
       await this.connect(initialServer);
@@ -149,12 +130,41 @@ class Client {
           this.disconnect();
           break;
 
+        case 'help':
+        case '?':
+          this.printHelp();
+          break;
+
         default:
           console.log(`Perintah tidak dikenal: ${cmd}`);
       }
     } catch (error) {
       console.log(`Error: ${error instanceof Error ? error.message : error}`);
     }
+  }
+
+  private printHelp(): void {
+    console.log('='.repeat(50));
+    console.log('Raft KV Store Client');
+    console.log('='.repeat(50));
+    console.log('Perintah:');
+    console.log('  connect <ip:port>     - Connect ke server');
+    console.log('  ping                  - Cek koneksi');
+    console.log('  get <key>             - Ambil value');
+    console.log('  set <key> <value>     - Set value');
+    console.log('  strln <key>           - Panjang string');
+    console.log('  del <key>             - Hapus key');
+    console.log('  append <key> <val>    - Append value');
+    console.log('  transaction "<cmds>"  - Execute transaction (cmds separated by ;)');
+    console.log('  log                   - Lihat log leader');
+    console.log('  cluster               - Lihat daftar node cluster');
+    console.log('  remove <ip:port>      - Hapus node dari cluster');
+    console.log('  snapshot              - Create snapshot (leader only, for testing)');
+    console.log('  disconnect            - Putuskan koneksi dari server aktif');
+    console.log('  help / ?              - Tampilkan daftar perintah ini');
+    console.log('  exit                  - Keluar');
+    console.log('='.repeat(50));
+    console.log('');
   }
 
   private async connect(serverAddr: string): Promise<void> {
