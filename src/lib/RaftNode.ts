@@ -485,17 +485,20 @@ export class RaftNode {
 
     this.logger.info(`Sending InstallSnapshot to ${peer} (nextIndex: ${this.nextIndex.get(peerKey)}, lastIncludedIndex: ${this.lastIncludedIndex})`);
 
-    // Get current KVStore state
-    const kvStoreState = this.app.exportState();
+    const snapshot = this.storage.loadLatestSnapshot();
+    if (!snapshot || snapshot.lastIncludedIndex !== this.lastIncludedIndex) {
+      this.logger.error(`No snapshot available on disk for lastIncludedIndex=${this.lastIncludedIndex}, skipping InstallSnapshot to ${peer}`);
+      return;
+    }
 
     const request: InstallSnapshotRequest = {
       term: this.currentTerm,
       leaderId: this.address.toJSON(),
-      lastIncludedIndex: this.lastIncludedIndex,
-      lastIncludedTerm: this.lastIncludedTerm,
+      lastIncludedIndex: snapshot.lastIncludedIndex,
+      lastIncludedTerm: snapshot.lastIncludedTerm,
       data: {
-        kvStore: kvStoreState,
-        clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+        kvStore: Object.fromEntries(snapshot.data),
+        clusterAddresses: snapshot.clusterAddresses,
         publicAddressMap: this.exportPublicAddressMap(),
       },
     };
@@ -1266,10 +1269,11 @@ export class RaftNode {
       // Filter out entries yang sudah ada di snapshot
       this.log = persistedLog.filter(entry => entry.index > this.lastIncludedIndex);
       this.logger.info(`Loaded ${this.log.length} log entries from disk`);
-
-      // Apply uncommitted entries
-      this.applyCommittedEntries();
     }
+
+    // Treat all persisted log entries as committed state (best effort recovery)
+    this.commitIndex = this.getLastLogIndex();
+    this.applyCommittedEntries();
   }
 
   getAddress(): Address { return this.address; }
