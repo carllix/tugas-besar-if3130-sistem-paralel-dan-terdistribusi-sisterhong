@@ -55,13 +55,13 @@ export class RaftNode {
   private pendingCommands: Map<number, {
     resolve: (result: string) => void;
     reject: (error: Error) => void;
-    timeout: NodeJS.Timeout;
   }> = new Map();
 
   private persistState(): void {
     this.storage.saveRaftState({
       currentTerm: this.currentTerm,
       votedFor: this.votedFor,
+      commitIndex: this.commitIndex,
     });
   }
 
@@ -537,6 +537,7 @@ export class RaftNode {
         const entry = this.log.find(e => e.index === index);
         if (entry && entry.term === this.currentTerm && index > this.commitIndex) {
           this.commitIndex = index;
+          this.persistState();
           this.logger.info(`Commit index updated ke ${index}`);
           this.applyCommittedEntries();
         }
@@ -626,23 +627,15 @@ export class RaftNode {
         return;
       }
 
-      const timeout = setTimeout(() => {
-        this.pendingCommands.delete(index);
-        reject(new Error('Timeout menunggu commit dari command'));
-      }, CONFIG.CLIENT_REQUEST_TIMEOUT);
-
       this.pendingCommands.set(index, {
         resolve: (result: string) => {
-          clearTimeout(timeout);
           this.pendingCommands.delete(index);
           resolve(result);
         },
         reject: (error: Error) => {
-          clearTimeout(timeout);
           this.pendingCommands.delete(index);
           reject(error);
         },
-        timeout,
       });
     });
   }
@@ -770,6 +763,7 @@ export class RaftNode {
         ? req.entries[req.entries.length - 1].index
         : this.getLastLogIndex();
       this.commitIndex = Math.min(req.leaderCommit, lastNewIndex);
+      this.persistState();
       this.applyCommittedEntries();
     }
 
@@ -871,6 +865,7 @@ export class RaftNode {
 
       if (this.clusterAddresses.length === 1) {
         this.commitIndex = entry.index;
+        this.persistState();
         this.applyCommittedEntries();
       } else {
         this.sendHeartbeat();
@@ -1061,6 +1056,7 @@ export class RaftNode {
     this.sendHeartbeat();
 
     await waitForCommit;
+    await this.waitForNodeCatchup(newAddr, this.commitIndex);
 
     return {
       success: true,
@@ -1117,6 +1113,27 @@ export class RaftNode {
       success: true,
       clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
     };
+  }
+
+  /**
+   * Tunggu sampai node tertentu memiliki log index >= target (best effort)
+   */
+  private async waitForNodeCatchup(addr: Address, targetIndex: number, timeoutMs = 5000): Promise<void> {
+    const start = Date.now();
+
+    // Jika node belum ada dalam matchIndex (belum apply), tidak perlu menunggu
+    if (!this.matchIndex.has(addr.toString())) return;
+
+    // Kick off immediate heartbeat to speed up sync
+    this.sendHeartbeat();
+
+    while (Date.now() - start < timeoutMs) {
+      const match = this.matchIndex.get(addr.toString()) ?? 0;
+      if (match >= targetIndex) return;
+      await new Promise(res => setTimeout(res, 50));
+    }
+
+    this.logger.info(`Timeout menunggu node ${addr} catch-up ke index ${targetIndex}`);
   }
 
   // ===== Snapshot Methods =====
@@ -1239,6 +1256,7 @@ export class RaftNode {
       if (this.lastApplied < req.lastIncludedIndex) {
         this.lastApplied = req.lastIncludedIndex;
       }
+      this.persistState();
 
       this.logger.info(`Snapshot installed successfully at index ${req.lastIncludedIndex}`);
 
@@ -1283,9 +1301,11 @@ export class RaftNode {
    */
   private restoreFromPersistence(): void {
     const persistedState = this.storage.loadRaftState();
+    let persistedCommit = 0;
     if (persistedState) {
       this.currentTerm = persistedState.currentTerm;
       this.votedFor = persistedState.votedFor;
+      persistedCommit = persistedState.commitIndex ?? 0;
       this.logger.info(`Memuat state persisten: term=${this.currentTerm}, votedFor=${this.votedFor ? `${this.votedFor.ip}:${this.votedFor.port}` : 'null'}`);
     }
 
@@ -1310,8 +1330,8 @@ export class RaftNode {
       this.clusterAddresses = snapshot.clusterAddresses.map(a => Address.fromInfo(a));
 
       // Update commitIndex and lastApplied
-      this.commitIndex = snapshot.lastIncludedIndex;
-      this.lastApplied = snapshot.lastIncludedIndex;
+      this.commitIndex = Math.max(persistedCommit, snapshot.lastIncludedIndex);
+      this.lastApplied = this.commitIndex;
 
       this.logger.info(`Snapshot restored. lastIncludedIndex: ${this.lastIncludedIndex}`);
     }
@@ -1324,9 +1344,10 @@ export class RaftNode {
       this.logger.info(`Loaded ${this.log.length} log entries from disk`);
     }
 
-    // Treat all persisted log entries as committed state (best effort recovery)
-    this.commitIndex = this.getLastLogIndex();
+    // Apply committed entries only up to persisted commit index (or snapshot)
+    this.commitIndex = Math.max(this.commitIndex, persistedCommit);
     this.applyCommittedEntries();
+    this.persistState();
   }
 
   getAddress(): Address { return this.address; }

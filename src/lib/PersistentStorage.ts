@@ -261,17 +261,18 @@ export class PersistentStorage {
 
   // ===== State Operations =====
 
-  saveRaftState(state: { currentTerm: number; votedFor: AddressInfo | null }): void {
+  saveRaftState(state: { currentTerm: number; votedFor: AddressInfo | null; commitIndex: number }): void {
     const data = {
       currentTerm: state.currentTerm,
       votedFor: state.votedFor,
+      commitIndex: state.commitIndex,
       timestamp: Date.now(),
     };
 
     fs.writeFileSync(this.stateFile, JSON.stringify(data, null, 2), 'utf-8');
   }
 
-  loadRaftState(): { currentTerm: number; votedFor: AddressInfo | null } | null {
+  loadRaftState(): { currentTerm: number; votedFor: AddressInfo | null; commitIndex: number } | null {
     if (!fs.existsSync(this.stateFile)) {
       return null;
     }
@@ -282,6 +283,7 @@ export class PersistentStorage {
       return {
         currentTerm: typeof parsed.currentTerm === 'number' ? parsed.currentTerm : 0,
         votedFor: parsed.votedFor ?? null,
+        commitIndex: typeof parsed.commitIndex === 'number' ? parsed.commitIndex : 0,
       };
     } catch (error) {
       console.error(`Failed to load raft state from ${this.stateFile}:`, error);

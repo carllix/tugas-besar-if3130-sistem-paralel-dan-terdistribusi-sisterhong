@@ -29,15 +29,16 @@ describe('PersistentStorage', () => {
     CONFIG.LOG_DIR = originalLogDir;
   });
 
-  it('persists and loads raft state (term/votedFor)', () => {
+  it('persists and loads raft state (term/votedFor/commitIndex)', () => {
     const votedFor = new Address('127.0.0.1', 7000).toJSON();
 
-    storage.saveRaftState({ currentTerm: 5, votedFor });
+    storage.saveRaftState({ currentTerm: 5, votedFor, commitIndex: 7 });
 
     const loaded = storage.loadRaftState();
     expect(loaded).not.toBeNull();
     expect(loaded?.currentTerm).toBe(5);
     expect(loaded?.votedFor).toEqual(votedFor);
+    expect(loaded?.commitIndex).toBe(7);
   });
 
   it('saves snapshots and returns the latest snapshot data', () => {
@@ -106,7 +107,7 @@ describe('PersistentStorage', () => {
       clusterAddresses: [],
     });
     storage.saveLog([{ term: 1, index: 1, command: { type: 'noop' } }]);
-    storage.saveRaftState({ currentTerm: 1, votedFor: null });
+    storage.saveRaftState({ currentTerm: 1, votedFor: null, commitIndex: 0 });
 
     expect(fs.existsSync(CONFIG.SNAPSHOT_DIR)).toBe(true);
     expect(fs.existsSync(CONFIG.LOG_DIR)).toBe(true);
