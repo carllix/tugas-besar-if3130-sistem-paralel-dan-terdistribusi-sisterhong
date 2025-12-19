@@ -5,8 +5,8 @@ export class KVStore {
     return 'PONG';
   }
 
-  get(key: string): string {
-    return this.data.get(key) ?? '';
+  get(key: string): string | undefined {
+    return this.data.get(key);
   }
 
   set(key: string, value: string): string {
@@ -18,8 +18,8 @@ export class KVStore {
     return this.data.get(key)?.length ?? 0;
   }
 
-  del(key: string): string {
-    const value = this.data.get(key) ?? '';
+  del(key: string): string | undefined {
+    const value = this.data.get(key);
     this.data.delete(key);
     return value;
   }
@@ -61,6 +61,42 @@ export class KVStore {
   }
 }
 
+function parseQuotedValue(commandStr: string, commandType: string): { key: string; value: string } {
+  const afterCommand = commandStr.substring(commandType.length).trim();
+
+  const firstSpaceIndex = afterCommand.indexOf(' ');
+  if (firstSpaceIndex === -1) {
+    throw new Error(`${commandType.toUpperCase()} memerlukan key dan value`);
+  }
+
+  const key = afterCommand.substring(0, firstSpaceIndex);
+  const rest = afterCommand.substring(firstSpaceIndex + 1).trim();
+
+  if (!rest) {
+    throw new Error(`${commandType.toUpperCase()} memerlukan value`);
+  }
+
+  let value: string;
+
+  if (rest.startsWith('"')) {
+    const closingQuoteIndex = rest.indexOf('"', 1);
+    if (closingQuoteIndex === -1) {
+      throw new Error(`${commandType.toUpperCase()}: Missing closing quote`);
+    }
+    value = rest.substring(1, closingQuoteIndex);
+  } else if (rest.startsWith("'")) {
+    const closingQuoteIndex = rest.indexOf("'", 1);
+    if (closingQuoteIndex === -1) {
+      throw new Error(`${commandType.toUpperCase()}: Missing closing quote`);
+    }
+    value = rest.substring(1, closingQuoteIndex);
+  } else {
+    value = rest;
+  }
+
+  return { key, value };
+}
+
 export function parseCommand(commandStr: string): {
   type: string;
   key?: string;
@@ -78,11 +114,11 @@ export function parseCommand(commandStr: string): {
       if (!parts[1]) throw new Error('GET memerlukan key');
       return { type: 'get', key: parts[1] };
 
-    case 'set':
-      // if (!parts[1] || !parts[2]) throw new Error('SET memerlukan key dan value');
-      //debug set key value:kosong, part[2] = value kosong
-      if (!parts[1]) { throw new Error('SET memerlukan key dan value');} 
-      return { type: 'set', key: parts[1], value: parts.slice(2).join(' ') };
+    case 'set': {
+      if (!parts[1]) throw new Error('SET memerlukan key dan value');
+      const { key, value } = parseQuotedValue(commandStr, type);
+      return { type: 'set', key, value };
+    }
 
     case 'strln':
       if (!parts[1]) throw new Error('STRLN memerlukan key');
@@ -92,11 +128,11 @@ export function parseCommand(commandStr: string): {
       if (!parts[1]) throw new Error('DEL memerlukan key');
       return { type: 'del', key: parts[1] };
 
-    case 'append':
-      // if (!parts[1] || !parts[2]) throw new Error('APPEND memerlukan key dan value');
-      //debug append key value:kosong, part[2] = value kosong
-      if (!parts[1]) { throw new Error('APPEND memerlukan key dan value');} 
-      return { type: 'append', key: parts[1], value: parts.slice(2).join(' ') };
+    case 'append': {
+      if (!parts[1]) throw new Error('APPEND memerlukan key dan value');
+      const { key, value } = parseQuotedValue(commandStr, type);
+      return { type: 'append', key, value };
+    }
 
     case 'transaction': {
       const txContent = commandStr.substring(type.length).trim();
@@ -118,12 +154,12 @@ export function parseCommand(commandStr: string): {
 export function executeCommand(
   store: KVStore,
   command: { type: string; key?: string; value?: string; commands?: string[] }
-): string {
+): string | undefined {
   switch (command.type) {
     case 'ping':
       return store.ping();
     case 'get':
-      return store.get(command.key!);
+      return store.get(command.key!); 
     case 'set':
       return store.set(command.key!, command.value!);
     case 'strln':

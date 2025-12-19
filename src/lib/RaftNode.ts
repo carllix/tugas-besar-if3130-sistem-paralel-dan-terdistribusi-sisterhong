@@ -606,7 +606,8 @@ export class RaftNode {
     } else if (cmd.type !== 'noop') {
       try {
         const result = executeCommand(this.app, cmd);
-        this.resolvePendingCommand(entry.index, result);
+        // Convert undefined to empty string for internal use, but RPC response will handle it correctly
+        this.resolvePendingCommand(entry.index, result ?? '');
       } catch (e) {
         const error = e instanceof Error ? e : new Error(String(e));
         this.rejectPendingCommand(entry.index, error);
