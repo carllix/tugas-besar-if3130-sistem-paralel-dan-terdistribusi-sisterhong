@@ -999,13 +999,7 @@ export class RaftNode {
     this.persistLog();
 
     const waitForCommit = this.waitForCommit(entry.index);
-
-    if (this.clusterAddresses.length === 1) {
-      this.commitIndex = entry.index;
-      this.applyCommittedEntries();
-    } else {
-      this.sendHeartbeat();
-    }
+    this.sendHeartbeat();
 
     await waitForCommit;
 

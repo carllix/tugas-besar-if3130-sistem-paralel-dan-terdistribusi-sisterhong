@@ -7,7 +7,7 @@ export const CONFIG = {
   ELECTION_TIMEOUT_MAX: 500,
   RPC_TIMEOUT: 2000,
   CLIENT_REQUEST_TIMEOUT: 5000,
-  LOG_COMPACTION_THRESHOLD: 1,  // Trigger snapshot saat log > 100 entries
+  LOG_COMPACTION_THRESHOLD: 100,  // Trigger snapshot saat log > 100 entries
   SNAPSHOT_DIR: 'snapshots',       // Directory untuk menyimpan snapshots
   LOG_DIR: 'logs',                 // Directory untuk menyimpan log entries
 };
