@@ -138,12 +138,30 @@ export class RaftNode {
     // Restore dari persisted snapshot dan log
     this.restoreFromPersistence();
 
-    const hasState = this.storage.loadRaftState() || this.storage.hasSnapshot() || this.storage.hasLog();
-    const shouldJoin = !hasState && this.contactAddress;
+    const hasSnapshot = this.storage.hasSnapshot();
+    const hasLogFile = this.storage.hasLog();
+
+    // Consider state "meaningful" only if ada snapshot/log atau sudah ada entry/commit
+    const hasMeaningfulState =
+      hasSnapshot ||
+      hasLogFile ||
+      this.getLastLogIndex() > 0 ||
+      this.commitIndex > 0 ||
+      this.lastIncludedIndex > 0;
+
+    // Jika ada contact dan tidak ada state bermakna, tetap coba join cluster
+    const shouldJoin = this.contactAddress && (
+      !hasMeaningfulState ||
+      (this.clusterAddresses.length === 1 &&
+        this.commitIndex === 0 &&
+        this.getLastLogIndex() === 0 &&
+        !hasSnapshot &&
+        !hasLogFile)
+    );
 
     if (shouldJoin) {
       await this.joinCluster();
-    } else if (!hasState && !this.contactAddress) {
+    } else if (!hasMeaningfulState && !this.contactAddress) {
       this.becomeLeader();
     } else {
       this.becomeFollower(this.currentTerm, 'startup with existing state');
@@ -1056,7 +1074,8 @@ export class RaftNode {
     this.sendHeartbeat();
 
     await waitForCommit;
-    await this.waitForNodeCatchup(newAddr, this.commitIndex);
+    // Best-effort: trigger catch-up but don't block the join response
+    this.waitForNodeCatchup(newAddr, this.commitIndex).catch(() => {});
 
     return {
       success: true,
@@ -1119,6 +1138,7 @@ export class RaftNode {
    * Tunggu sampai node tertentu memiliki log index >= target (best effort)
    */
   private async waitForNodeCatchup(addr: Address, targetIndex: number, timeoutMs = 5000): Promise<void> {
+    if (this.nodeType !== NodeType.LEADER) return;
     const start = Date.now();
 
     // Jika node belum ada dalam matchIndex (belum apply), tidak perlu menunggu
@@ -1128,12 +1148,12 @@ export class RaftNode {
     this.sendHeartbeat();
 
     while (Date.now() - start < timeoutMs) {
+      if (this.nodeType !== NodeType.LEADER) return;
       const match = this.matchIndex.get(addr.toString()) ?? 0;
       if (match >= targetIndex) return;
       await new Promise(res => setTimeout(res, 50));
     }
-
-    this.logger.info(`Timeout menunggu node ${addr} catch-up ke index ${targetIndex}`);
+    // Timeout; continue without blocking join response
   }
 
   // ===== Snapshot Methods =====

@@ -1,0 +1,9 @@
+node_modules
+dist
+logs
+snapshots
+coverage
+.git
+*.log
+npm-debug.log*
+yarn-error.log*
