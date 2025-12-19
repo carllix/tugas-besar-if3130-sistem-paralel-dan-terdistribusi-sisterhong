@@ -1101,7 +1101,16 @@ export class RaftNode {
 
     const removeAddr = Address.fromInfo(req.address);
 
-    if (!this.clusterAddresses.some(a => a.equals(removeAddr))) {
+    let internalAddr = this.clusterAddresses.find(a => a.equals(removeAddr));
+
+    if (!internalAddr) {
+      internalAddr = this.clusterAddresses.find(a => {
+        const publicAddr = this.getPublicAddressFor(a);
+        return publicAddr.equals(removeAddr);
+      });
+    }
+
+    if (!internalAddr) {
       return { success: false, error: 'Node tidak ada di cluster' };
     }
 
@@ -1112,7 +1121,7 @@ export class RaftNode {
     const entry: LogEntry = {
       term: this.currentTerm,
       index: this.getLastLogIndex() + 1,
-      command: { type: 'remove_node', address: req.address },
+      command: { type: 'remove_node', address: internalAddr.toJSON() },
     };
     this.log.push(entry);
     this.persistLog();
