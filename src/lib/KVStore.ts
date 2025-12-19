@@ -5,8 +5,8 @@ export class KVStore {
     return 'PONG';
   }
 
-  get(key: string): string | undefined {
-    return this.data.get(key);
+  get(key: string): string {
+    return this.data.get(key) ?? '';
   }
 
   set(key: string, value: string): string {
@@ -18,8 +18,8 @@ export class KVStore {
     return this.data.get(key)?.length ?? 0;
   }
 
-  del(key: string): string | undefined {
-    const value = this.data.get(key);
+  del(key: string): string {
+    const value = this.data.get(key) ?? '';
     this.data.delete(key);
     return value;
   }

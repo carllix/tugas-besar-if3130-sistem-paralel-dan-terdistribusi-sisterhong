@@ -154,8 +154,8 @@ describe('parseCommand', () => {
     expect(() => parseCommand('get')).toThrow('GET memerlukan key');
   });
 
-  it('should allow set without explicit value (treated as empty string)', () => {
-    expect(parseCommand('set key')).toEqual({ type: 'set', key: 'key', value: '' });
+  it('should reject set without explicit value', () => {
+    expect(() => parseCommand('set key')).toThrow('SET memerlukan key dan value');
   });
 });
 
