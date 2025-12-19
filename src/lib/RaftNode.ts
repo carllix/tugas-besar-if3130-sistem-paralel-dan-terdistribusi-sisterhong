@@ -831,6 +831,17 @@ export class RaftNode {
 
       // Read-only commands dieksekusi langsung tanpa masuk log
       if (['ping', 'get', 'strln'].includes(command.type)) {
+        // Pastikan leader masih current (linearizable read: get quorum acks)
+        try {
+          await this.ensureLinearizableRead();
+        } catch (error) {
+          return {
+            success: false,
+            error: error instanceof Error ? error.message : 'Tidak bisa memastikan linearizable read',
+            leaderAddress: this.getLeaderRedirectAddress(),
+          };
+        }
+
         const logMsg = (() => {
           switch (command.type) {
             case 'ping':
@@ -872,6 +883,54 @@ export class RaftNode {
         success: false,
         error: error instanceof Error ? error.message : 'Error',
       };
+    }
+  }
+
+  /**
+   * Pastikan leader masih aktif dengan quorum (linearizable read barrier)
+   * Kirim AppendEntries kosong ke semua peer dan tunggu mayoritas ACK.
+   */
+  private async ensureLinearizableRead(): Promise<void> {
+    const peers = this.clusterAddresses.filter(a => !a.equals(this.address));
+    const majority = Math.floor(this.clusterAddresses.length / 2) + 1;
+
+    // Single-node cluster: always safe
+    if (majority <= 1) return;
+
+    let successCount = 1; // self
+    const lastIdx = this.getLastLogIndex();
+    const request: AppendEntriesRequest = {
+      term: this.currentTerm,
+      leaderId: this.address.toJSON(),
+      publicAddress: this.publicAddress?.toJSON(),
+      prevLogIndex: lastIdx,
+      prevLogTerm: this.getLogTerm(lastIdx),
+      entries: [],
+      leaderCommit: this.commitIndex,
+      publicAddressMap: this.exportPublicAddressMap(),
+    };
+
+    const tasks = peers.map(async (peer) => {
+      try {
+        const res = await this.rpcClient.send<AppendEntriesResponse>(peer, 'append_entries', request);
+
+        if (res.term > this.currentTerm) {
+          this.becomeFollower(res.term, 'menerima term lebih tinggi saat linearizable read');
+          throw new Error('Kehilangan kepemimpinan');
+        }
+
+        if (res.success) {
+          successCount++;
+        }
+      } catch {
+        // ignore individual failures; quorum check below
+      }
+    });
+
+    await Promise.all(tasks);
+
+    if (successCount < majority) {
+      throw new Error('Tidak bisa memastikan linearizable read (quorum tidak tercapai)');
     }
   }
 
