@@ -8,6 +8,8 @@ class Client {
   private knownNodes: Address[] = [];
   private rl: readline.Interface;
   private readonly MAX_REDIRECT_ATTEMPTS = 5;
+  private readonly NODE_RETRY_COUNT = 3;
+  private readonly RETRY_DELAY_MS = 500;
 
   constructor() {
     this.rl = readline.createInterface({
@@ -38,6 +40,57 @@ class Client {
   private isNotLeaderError(error?: string | null): boolean {
     if (!error) return false;
     return error.toLowerCase().includes('bukan leader');
+  }
+
+  private delay(ms: number): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  private async sendWithRetry<T>(
+    node: Address,
+    method: string,
+    params: object
+  ): Promise<{ response: T | null; lastError: Error | null }> {
+    let lastError: Error | null = null;
+
+    for (let retry = 1; retry <= this.NODE_RETRY_COUNT; retry++) {
+      try {
+        const response = await this.rpc.send<T>(node, method, params);
+        return { response, lastError: null };
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+
+        if (retry < this.NODE_RETRY_COUNT) {
+          console.log(`Server ${node} tidak merespon (percobaan ${retry}/${this.NODE_RETRY_COUNT}): ${lastError.message}`);
+          console.log(`Mencoba lagi dalam ${this.RETRY_DELAY_MS}ms...`);
+          await this.delay(this.RETRY_DELAY_MS);
+        } else {
+          console.log(`Server ${node} tidak merespon setelah ${this.NODE_RETRY_COUNT} percobaan: ${lastError.message}`);
+        }
+      }
+    }
+
+    return { response: null, lastError };
+  }
+
+  private async findAvailableNodeExcluding(excludeNode?: Address): Promise<Address | null> {
+    for (const node of this.knownNodes) {
+      // Skip the excluded node
+      if (excludeNode && node.equals(excludeNode)) {
+        continue;
+      }
+
+      try {
+        const response = await this.rpc.send<{ success: boolean }>(node, 'execute', { command: 'ping' });
+        if (response) {
+          console.log(`Menemukan node aktif: ${node}`);
+          return node;
+        }
+      } catch {
+        continue;
+      }
+    }
+    return null;
   }
 
   private prompt(): void {
@@ -190,14 +243,14 @@ class Client {
     let attempts = 0;
 
     while (attempts < 5) {
-      try {
-        console.log(`Menghubungi ${target}...`);
-        const response = await this.rpc.send<{
-          success: boolean;
-          leaderAddress?: AddressInfo;
-          error?: string;
-        }>(target, 'execute', { command: 'ping' });
+      console.log(`Menghubungi ${target}...`);
+      const { response } = await this.sendWithRetry<{
+        success: boolean;
+        leaderAddress?: AddressInfo;
+        error?: string;
+      }>(target, 'execute', { command: 'ping' });
 
+      if (response) {
         if (response.success) {
           this.server = target;
           console.log(`Terhubung ke ${this.server}`);
@@ -214,8 +267,18 @@ class Client {
 
         console.log(`Gagal connect: ${response.error || 'Unknown error'}`);
         return;
-      } catch (error) {
-        console.log(`Gagal connect ke ${target}: ${error instanceof Error ? error.message : error}`);
+      } else {
+        // All retries failed, check if we have known nodes to try
+        if (this.knownNodes.length > 0) {
+          console.log(`Mencari node lain di cluster...`);
+          const availableNode = await this.findAvailableNodeExcluding(target);
+          if (availableNode) {
+            target = availableNode;
+            attempts++;
+            continue;
+          }
+        }
+        console.log(`Gagal connect ke ${target} setelah ${this.NODE_RETRY_COUNT} percobaan`);
         return;
       }
     }
@@ -239,14 +302,14 @@ class Client {
     let attempts = 0;
 
     while (attempts < 5) {
-      try {
-        const response = await this.rpc.send<{
-          success: boolean;
-          clusterAddresses?: AddressInfo[];
-          error?: string;
-          leaderAddress?: AddressInfo;
-        }>(server, 'apply_membership', { address: targetAddr.toJSON() });
+      const { response } = await this.sendWithRetry<{
+        success: boolean;
+        clusterAddresses?: AddressInfo[];
+        error?: string;
+        leaderAddress?: AddressInfo;
+      }>(server, 'apply_membership', { address: targetAddr.toJSON() });
 
+      if (response) {
         if (response.success) {
           console.log(`Node ${targetAddr} berhasil ditambahkan ke cluster!`);
           if (response.clusterAddresses) {
@@ -265,9 +328,19 @@ class Client {
           console.log(`Gagal menambah member: ${response.error || 'Unknown error'}`);
           return;
         }
-      } catch (error) {
-        console.log(`Server ${server} error: ${error instanceof Error ? error.message : error}`);
-        return;
+      } else {
+        // All retries failed, try finding another node
+        console.log(`Mencari node lain di cluster...`);
+        const availableNode = await this.findAvailableNodeExcluding(server);
+        if (availableNode) {
+          this.server = availableNode;
+          server = availableNode;
+          await this.fetchClusterInfo(); // Update cluster info
+          attempts++;
+        } else {
+          console.log('Tidak ada node aktif yang ditemukan');
+          return;
+        }
       }
     }
   }
@@ -323,22 +396,6 @@ class Client {
     }
   }
 
-  private async findAvailableNode(): Promise<Address | null> {
-    // Coba node yang ada di cache
-    for (const node of this.knownNodes) {
-      try {
-        const response = await this.rpc.send<{ success: boolean }>(node, 'execute', { command: 'ping' });
-        if (response) {
-          console.log(`Menemukan node aktif: ${node}`);
-          return node;
-        }
-      } catch {
-        // Jika node mati coba yang lain
-        continue;
-      }
-    }
-    return null;
-  }
 
   private async execute(command: string, printResult = true): Promise<void> {
     if (!this.server) {
@@ -350,14 +407,14 @@ class Client {
     let attempts = 0;
 
     while (attempts < 5) {
-      try {
-        const response = await this.rpc.send<{
-          success: boolean;
-          result?: string;
-          error?: string;
-          leaderAddress?: AddressInfo;
-        }>(server, 'execute', { command });
+      const { response } = await this.sendWithRetry<{
+        success: boolean;
+        result?: string;
+        error?: string;
+        leaderAddress?: AddressInfo;
+      }>(server, 'execute', { command });
 
+      if (response) {
         if (response.success) {
           if (printResult) {
             const cmd = command.split(/\s+/)[0].toLowerCase();
@@ -382,7 +439,7 @@ class Client {
             continue;
           } else {
             // Tidak mendapatkan info leader baru, coba cari node aktif lain
-            const availableNode = await this.findAvailableNode();
+            const availableNode = await this.findAvailableNodeExcluding(server);
             if (availableNode) {
               this.server = availableNode;
               server = availableNode;
@@ -394,11 +451,9 @@ class Client {
           console.log(`Error: ${response.error || 'Unknown error'}`);
           return;
         }
-      } catch (error) {
-        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
-
-        // Coba cari node lain yang aktif
-        const availableNode = await this.findAvailableNode();
+      } else {
+        console.log(`Mencari node lain di cluster...`);
+        const availableNode = await this.findAvailableNodeExcluding(server);
         if (availableNode) {
           this.server = availableNode;
           server = availableNode;
@@ -422,14 +477,14 @@ class Client {
     let attempts = 0;
 
     while (attempts < 5) {
-      try {
-        const response = await this.rpc.send<{
-          success: boolean;
-          formattedLog?: string[];
-          error?: string;
-          leaderAddress?: AddressInfo;
-        }>(server, 'request_log', {});
+      const { response } = await this.sendWithRetry<{
+        success: boolean;
+        formattedLog?: string[];
+        error?: string;
+        leaderAddress?: AddressInfo;
+      }>(server, 'request_log', {});
 
+      if (response) {
         if (response.success) {
           console.log('\n--- Log Leader ---');
 
@@ -450,11 +505,10 @@ class Client {
           console.log(`Error: ${response.error || 'Unknown error'}`);
           return;
         }
-      } catch (error) {
-        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
-
-        // Coba cari node lain yang aktif
-        const availableNode = await this.findAvailableNode();
+      } else {
+        // All retries failed, try finding another node
+        console.log(`Mencari node lain di cluster...`);
+        const availableNode = await this.findAvailableNodeExcluding(server);
         if (availableNode) {
           this.server = availableNode;
           server = availableNode;
@@ -478,14 +532,14 @@ class Client {
     let attempts = 0;
 
     while (attempts < 5) {
-      try {
-        const response = await this.rpc.send<{
-          success: boolean;
-          clusterAddresses?: AddressInfo[];
-          leaderAddress?: AddressInfo;
-          error?: string;
-        }>(server, 'request_cluster', {});
+      const { response } = await this.sendWithRetry<{
+        success: boolean;
+        clusterAddresses?: AddressInfo[];
+        leaderAddress?: AddressInfo;
+        error?: string;
+      }>(server, 'request_cluster', {});
 
+      if (response) {
         if (response.success && response.clusterAddresses) {
           console.log(`\n--- Cluster Info ---`);
           console.log(`Leader: ${response.leaderAddress?.ip}:${response.leaderAddress?.port}`);
@@ -508,11 +562,10 @@ class Client {
           console.log(`Error: ${response.error || 'Unknown error'}`);
           return;
         }
-      } catch (error) {
-        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
-
-        // Coba cari node lain yang aktif
-        const availableNode = await this.findAvailableNode();
+      } else {
+        // All retries failed, try finding another node
+        console.log(`Mencari node lain di cluster...`);
+        const availableNode = await this.findAvailableNodeExcluding(server);
         if (availableNode) {
           this.server = availableNode;
           server = availableNode;
@@ -544,14 +597,14 @@ class Client {
     let attempts = 0;
 
     while (attempts < 5) {
-      try {
-        const response = await this.rpc.send<{
-          success: boolean;
-          clusterAddresses?: AddressInfo[];
-          error?: string;
-          leaderAddress?: AddressInfo;
-        }>(server, 'remove_member', { address: targetAddr.toJSON() });
+      const { response } = await this.sendWithRetry<{
+        success: boolean;
+        clusterAddresses?: AddressInfo[];
+        error?: string;
+        leaderAddress?: AddressInfo;
+      }>(server, 'remove_member', { address: targetAddr.toJSON() });
 
+      if (response) {
         if (response.success) {
           console.log(`Node ${targetAddr} berhasil dihapus dari cluster`);
           if (response.clusterAddresses) {
@@ -570,11 +623,10 @@ class Client {
           console.log(`Error: ${response.error || 'Unknown error'}`);
           return;
         }
-      } catch (error) {
-        console.log(`Server ${server} tidak merespon: ${error instanceof Error ? error.message : error}`);
-
-        // Coba cari node lain yang aktif
-        const availableNode = await this.findAvailableNode();
+      } else {
+        // All retries failed, try finding another node
+        console.log(`Mencari node lain di cluster...`);
+        const availableNode = await this.findAvailableNodeExcluding(server);
         if (availableNode) {
           this.server = availableNode;
           server = availableNode;

@@ -35,6 +35,8 @@ export class RaftNode {
   private clusterAddresses: Address[] = [];
   private leaderAddress: Address | null = null;
 
+  private publicAddressMap: Map<string, Address> = new Map();
+
   private votesReceived = 0;
   private electionTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
@@ -77,6 +79,45 @@ export class RaftNode {
     return addr.toJSON();
   }
 
+  private getPublicAddressFor(internalAddr: Address): Address {
+    const publicAddr = this.publicAddressMap.get(internalAddr.toString());
+    return publicAddr ?? internalAddr;
+  }
+
+  private registerPublicAddress(internalAddr: Address, publicAddr?: Address): void {
+    if (publicAddr) {
+      this.publicAddressMap.set(internalAddr.toString(), publicAddr);
+      this.logger.info(`Registered public address: ${internalAddr} -> ${publicAddr}`);
+    }
+  }
+
+  private getClusterPublicAddresses(): AddressInfo[] {
+    return this.clusterAddresses.map(addr => this.getPublicAddressFor(addr).toJSON());
+  }
+
+  private exportPublicAddressMap(): Record<string, AddressInfo> {
+    const result: Record<string, AddressInfo> = {};
+    this.publicAddressMap.forEach((publicAddr, internalKey) => {
+      result[internalKey] = publicAddr.toJSON();
+    });
+    return result;
+  }
+
+  private importPublicAddressMap(map: Record<string, AddressInfo>): void {
+    let newMappings = 0;
+    for (const [internalKey, publicAddrInfo] of Object.entries(map)) {
+      const existing = this.publicAddressMap.get(internalKey);
+      const newAddr = Address.fromInfo(publicAddrInfo);
+      if (!existing || !existing.equals(newAddr)) {
+        this.publicAddressMap.set(internalKey, newAddr);
+        newMappings++;
+      }
+    }
+    if (newMappings > 0) {
+      this.logger.info(`Imported ${newMappings} new public address mappings`);
+    }
+  }
+
 
   constructor(address: Address, private contactAddress?: Address, publicAddress?: Address) {
     this.address = address;
@@ -84,6 +125,11 @@ export class RaftNode {
     this.clusterAddresses.push(address);
     this.storage = new PersistentStorage(address.toJSON());
     this.publicAddress = publicAddress;
+
+    // Register own public address mapping
+    if (publicAddress) {
+      this.publicAddressMap.set(address.toString(), publicAddress);
+    }
   }
 
   async start(): Promise<void> {
@@ -181,13 +227,20 @@ export class RaftNode {
         success: boolean;
         leaderAddress?: AddressInfo;
         clusterAddresses?: AddressInfo[];
+        publicAddressMap?: Record<string, AddressInfo>;
         log?: LogEntry[];
         error?: string;
-      }>(this.contactAddress, 'apply_membership', { address: this.address.toJSON() });
+      }>(this.contactAddress, 'apply_membership', {
+        address: this.address.toJSON(),
+        publicAddress: this.publicAddress?.toJSON(),
+      });
 
       if (response.success) {
         if (response.clusterAddresses) {
           this.clusterAddresses = response.clusterAddresses.map(a => Address.fromInfo(a));
+        }
+        if (response.publicAddressMap) {
+          this.importPublicAddressMap(response.publicAddressMap);
         }
         if (response.log) {
           this.log = response.log;
@@ -398,6 +451,7 @@ export class RaftNode {
       prevLogTerm,
       entries,
       leaderCommit: this.commitIndex,
+      publicAddressMap: this.exportPublicAddressMap(),
     };
 
     try {
@@ -442,6 +496,7 @@ export class RaftNode {
       data: {
         kvStore: kvStoreState,
         clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+        publicAddressMap: this.exportPublicAddressMap(),
       },
     };
 
@@ -667,6 +722,11 @@ export class RaftNode {
       ? Address.fromInfo(req.publicAddress)
       : this.leaderAddress;
 
+    // Import public address mappings from leader
+    if (req.publicAddressMap) {
+      this.importPublicAddressMap(req.publicAddressMap);
+    }
+
     if (req.prevLogIndex < this.lastIncludedIndex) {
       return { term: this.currentTerm, success: false };
     }
@@ -886,18 +946,20 @@ export class RaftNode {
       };
     }
 
+    // Return public addresses for client consumption
     return {
       success: true,
-      clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+      clusterAddresses: this.getClusterPublicAddresses(),
       leaderAddress: this.getSelfPublicAddress().toJSON(),
     };
   }
 
-  private async handleApplyMembership(req: { address: AddressInfo }): Promise<{
+  private async handleApplyMembership(req: { address: AddressInfo; publicAddress?: AddressInfo }): Promise<{
     success: boolean;
     error?: string;
     leaderAddress?: AddressInfo;
     clusterAddresses?: AddressInfo[];
+    publicAddressMap?: Record<string, AddressInfo>;
     log?: LogEntry[];
   }> {
     if (this.nodeType !== NodeType.LEADER) {
@@ -910,10 +972,16 @@ export class RaftNode {
 
     const newAddr = Address.fromInfo(req.address);
 
+    // Register public address for the new node
+    if (req.publicAddress) {
+      this.registerPublicAddress(newAddr, Address.fromInfo(req.publicAddress));
+    }
+
     if (this.clusterAddresses.some(a => a.equals(newAddr))) {
       return {
         success: true,
         clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+        publicAddressMap: this.exportPublicAddressMap(),
         log: this.log,
       };
     }
@@ -940,6 +1008,7 @@ export class RaftNode {
     return {
       success: true,
       clusterAddresses: this.clusterAddresses.map(a => a.toJSON()),
+      publicAddressMap: this.exportPublicAddressMap(),
       log: this.log,
     };
   }
@@ -1083,6 +1152,11 @@ export class RaftNode {
 
       // Update cluster addresses
       this.clusterAddresses = req.data.clusterAddresses.map(a => Address.fromInfo(a));
+
+      // Import public address mappings
+      if (req.data.publicAddressMap) {
+        this.importPublicAddressMap(req.data.publicAddressMap);
+      }
 
       // Update snapshot metadata
       this.lastIncludedIndex = req.lastIncludedIndex;
