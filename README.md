@@ -2,6 +2,23 @@
 
 # SisterHong - K1
 
+## Deskripsi
+
+Proyek ini adalah implementasi **distributed key-value store** berbasis **Raft consensus protocol** yang dibangun menggunakan TypeScript. Proyek ini menyediakan sistem penyimpanan data terdistribusi yang fault-tolerant dengan kemampuan replikasi otomatis dan pemilihan leader.
+
+**Raft Consensus Protocol** adalah algoritma konsensus yang dirancang untuk mengelola replicated log dalam sistem terdistribusi. Protokol ini memastikan bahwa semua node dalam cluster memiliki data yang konsisten meskipun terjadi kegagalan pada beberapa node.
+
+### Fitur Utama
+
+- **Raft Consensus**: Implementasi lengkap protokol Raft (leader election, log replication, heartbeat)
+- **Key-Value Operations**: Operasi dasar (ping, get, set, strln, del, append)
+- **Dynamic Membership**: Node dapat bergabung dan keluar dari cluster secara dinamis
+- **Transaction Support**: Eksekusi multiple commands secara atomik
+- **Log Compaction**: Snapshot mechanism untuk efisiensi storage
+- **Client-Server Architecture**: Komunikasi via JSON-RPC over HTTP
+- **Fault Tolerance**: Cluster tetap berfungsi selama mayoritas node aktif
+- **Network Simulation**: Dukungan simulasi kondisi jaringan buruk menggunakan NetEm
+
 ## Anggota Kelompok
 
 | Nama                | NIM      |
@@ -161,7 +178,11 @@ append <key> <value>     Append ke value yang ada
 transaction "<cmds>"     Execute transaction (cmds separated by ;)
 log                      Lihat log entries dari leader
 cluster                  Lihat daftar node cluster dan leader
+add <ip:port>            Tambah node ke cluster
 remove <ip:port>         Hapus node dari cluster
+connect_node <ip:port>   Connect langsung ke node tertentu
+disconnect               Putuskan koneksi dari server aktif
+help / ?                 Tampilkan daftar perintah
 exit / quit              Keluar dari client
 ```
 
