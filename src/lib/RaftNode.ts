@@ -1349,9 +1349,9 @@ export class RaftNode {
       // Update cluster addresses
       this.clusterAddresses = snapshot.clusterAddresses.map(a => Address.fromInfo(a));
 
-      // Update commitIndex and lastApplied
-      this.commitIndex = Math.max(persistedCommit, snapshot.lastIncludedIndex);
-      this.lastApplied = this.commitIndex;
+      // Start from snapshot boundary; apply remaining committed entries after log load
+      this.lastApplied = this.lastIncludedIndex;
+      this.commitIndex = Math.max(persistedCommit, this.lastIncludedIndex);
 
       this.logger.info(`Snapshot restored. lastIncludedIndex: ${this.lastIncludedIndex}`);
     }
