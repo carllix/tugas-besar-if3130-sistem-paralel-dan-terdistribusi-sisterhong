@@ -1,15 +1,17 @@
 import { AddressInfo } from './Address';
+import * as dotenv from 'dotenv';
 
-// Konfiguasi (ini pake .env aja kali ya?)
+dotenv.config();
+
 export const CONFIG = {
-  HEARTBEAT_INTERVAL: 150,
-  ELECTION_TIMEOUT_MIN: 300,
-  ELECTION_TIMEOUT_MAX: 500,
-  RPC_TIMEOUT: 2000,
-  CLIENT_REQUEST_TIMEOUT: 5000,
-  LOG_COMPACTION_THRESHOLD: 100,  // Trigger snapshot saat log > 100 entries
-  SNAPSHOT_DIR: 'snapshots',       // Directory untuk menyimpan snapshots
-  LOG_DIR: 'logs',                 // Directory untuk menyimpan log entries
+  HEARTBEAT_INTERVAL: parseInt(process.env.HEARTBEAT_INTERVAL || '500', 10),
+  ELECTION_TIMEOUT_MIN: parseInt(process.env.ELECTION_TIMEOUT_MIN || '2000', 10),
+  ELECTION_TIMEOUT_MAX: parseInt(process.env.ELECTION_TIMEOUT_MAX || '3000', 10),
+  RPC_TIMEOUT: parseInt(process.env.RPC_TIMEOUT || '5000', 10),
+  CLIENT_REQUEST_TIMEOUT: parseInt(process.env.CLIENT_REQUEST_TIMEOUT || '10000', 10),
+  LOG_COMPACTION_THRESHOLD: parseInt(process.env.LOG_COMPACTION_THRESHOLD || '1', 10),
+  SNAPSHOT_DIR: process.env.SNAPSHOT_DIR || 'snapshots',
+  LOG_DIR: process.env.LOG_DIR || 'logs',
 };
 
 export enum NodeType {
