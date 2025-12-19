@@ -164,10 +164,6 @@ class Client {
           await this.removeMember(parts[1]);
           break;
 
-        case 'snapshot':
-          await this.createSnapshot();
-          break;
-
         case 'connect_node':
           if (!parts[1]) { console.log('Usage: connect_node <ip:port>'); return; }
           this.server = Address.fromString(parts[1]); 
@@ -218,7 +214,6 @@ class Client {
     console.log('  log                   - Lihat log leader');
     console.log('  cluster               - Lihat daftar node cluster');
     console.log('  remove <ip:port>      - Hapus node dari cluster');
-    console.log('  snapshot              - Create snapshot (leader only, for testing)');
     console.log('  disconnect            - Putuskan koneksi dari server aktif');
     console.log('  help / ?              - Tampilkan daftar perintah ini');
     console.log('  exit                  - Keluar');
@@ -419,7 +414,14 @@ class Client {
           if (printResult) {
             const cmd = command.split(/\s+/)[0].toLowerCase();
             if (cmd === 'get' || cmd === 'del') {
-              console.log(`"${response.result || ''}"`);
+              const result = response.result;
+              if (result === undefined) {
+                console.log('(NIL)');         
+              } else if (result === '') {
+                console.log('""');    
+              } else {
+                console.log(`"${result}"`); 
+              }
             } else {
               console.log(response.result || 'OK');
             }
@@ -438,7 +440,6 @@ class Client {
             attempts++;
             continue;
           } else {
-            // Tidak mendapatkan info leader baru, coba cari node aktif lain
             const availableNode = await this.findAvailableNodeExcluding(server);
             if (availableNode) {
               this.server = availableNode;
@@ -637,28 +638,6 @@ class Client {
           return;
         }
       }
-    }
-  }
-
-  private async createSnapshot(): Promise<void> {
-    if (!this.server) {
-      console.log('Belum terhubung. Gunakan "connect <ip:port>"');
-      return;
-    }
-
-    try {
-      const response = await this.rpc.send<{
-        success: boolean;
-        message: string;
-        lastIncludedIndex?: number;
-      }>(this.server, 'create_snapshot', {});
-
-      console.log(response.message);
-      if (response.lastIncludedIndex !== undefined) {
-        console.log(`Last included index: ${response.lastIncludedIndex}`);
-      }
-    } catch (error) {
-      console.log(`Error: ${error instanceof Error ? error.message : error}`);
     }
   }
 }
